@@ -1,0 +1,2600 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Bootstrapped Admin (pure token check, zero DB reads, safe for allow list)
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'barrientosjustine51@gmail.com' ||
+        request.auth.token.email.lower() == 'barrientosjustine51@gmail.com'
+      );
+    }
+
+    // Full Admin (single-doc operations only; placed AFTER owner branches to conserve 20-call transaction budget)
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Single get() check (avoids redundant exists() + get() double-billing in multi-document transactions)
+    function isActiveAccount(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data.status == 'active';
+    }
+
+    function isApprovedAuctionrUrl(url) {
+      return url in [
+        'https://auctionr.org/4/184a87240deeb0cc24a4773e2003cd31',
+        'https://auctionr.org/4/89e3b301efea8bef1edf8efec9a2710f'
+      ];
+    }
+
+    // One-way SHA-256 verification of server-only verifier secret (works on both Dev & stateless Cloud Run)
+    function isValidServerVerifierKey(key) {
+      return key is string &&
+        key.size() >= 32 &&
+        key.size() <= 128 &&
+        hashing.sha256(key.toUtf8()).toHexString().lower() in [
+          '8a569d18b5c51cbfaa0220f2c60529ff41019aaf180bc3b406b9af91a0db9543',
+          'c11e9bc018544832b10ad76a54129682edbf1ba24e8c860d4ec7ed3c201f7b42'
+        ];
+    }
+
+    function isCapabilityUid(id) {
+      return id is string && id.size() == 42 && id.matches('^vauls_[0-9a-f]{36}$');
+    }
+
+    function isCredentialDocId(id) {
+      return id is string && id.size() == 45 && id.matches('^cred_[0-9a-f]{40}$');
+    }
+
+    function isUsernameLookupId(id) {
+      return id is string && id.size() == 46 && id.matches('^ulook_[0-9a-f]{40}$');
+    }
+
+    function isVaultDocId(id) {
+      return id is string && id.size() == 45 && id.matches('^vcap_[0-9a-f]{40}$');
+    }
+
+    // Atomic Server-to-Firestore Write Proof (verified in the exact same request.time commit)
+    function hasServerProof(uid) {
+      return isValidId(uid) &&
+        getAfter(/databases/$(database)/documents/server_write_proofs/$(uid)).data.uid == uid &&
+        getAfter(/databases/$(database)/documents/server_write_proofs/$(uid)).data.updatedAt == request.time &&
+        isValidServerVerifierKey(getAfter(/databases/$(database)/documents/server_write_proofs/$(uid)).data.verifierKey);
+    }
+
+    function isValidServerWriteProof(data) {
+      return data.keys().hasAll(['proofId', 'uid', 'verifierKey', 'updatedAt']) &&
+        data.keys().hasOnly(['proofId', 'uid', 'verifierKey', 'updatedAt']) &&
+        isValidId(data.proofId) &&
+        isValidId(data.uid) &&
+        isValidServerVerifierKey(data.verifierKey) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVaulsCredential(data) {
+      return data.keys().hasAll([
+          'credId', 'uid', 'email', 'username', 'fullName',
+          'referralCode', 'passwordHash', 'passwordSalt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'credId', 'uid', 'email', 'username', 'fullName',
+          'referralCode', 'passwordHash', 'passwordSalt', 'createdAt', 'updatedAt'
+        ]) &&
+        isCredentialDocId(data.credId) &&
+        isCapabilityUid(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 30 && data.username.matches('^[a-zA-Z0-9_]+$') &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 20 && data.referralCode.matches('^[A-Z0-9]+$') &&
+        data.passwordHash is string && data.passwordHash.size() >= 64 && data.passwordHash.size() <= 256 &&
+        data.passwordSalt is string && data.passwordSalt.size() >= 16 && data.passwordSalt.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVaulsUsernameLookup(data) {
+      return data.keys().hasAll(['lookupId', 'credId', 'uid', 'createdAt']) &&
+        data.keys().hasOnly(['lookupId', 'credId', 'uid', 'createdAt']) &&
+        isUsernameLookupId(data.lookupId) &&
+        isCredentialDocId(data.credId) &&
+        isCapabilityUid(data.uid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidServerVault(data) {
+      return data.keys().hasAll(['vaultKey', 'uid', 'userJson', 'payoutProfileJson', 'ledgerJson', 'updatedAt']) &&
+        data.keys().hasOnly(['vaultKey', 'uid', 'userJson', 'payoutProfileJson', 'ledgerJson', 'updatedAt']) &&
+        isVaultDocId(data.vaultKey) &&
+        isValidId(data.uid) &&
+        data.userJson is string && data.userJson.size() <= 8000 &&
+        data.payoutProfileJson is string && data.payoutProfileJson.size() <= 16000 &&
+        data.ledgerJson is string && data.ledgerJson.size() <= 600000 &&
+        data.updatedAt is timestamp;
+    }
+
+    // Strict Spin Wheel outcome check (5 categories 0..4 + legacy daily 5..6 compatibility)
+    function isAllowedDailySpinPrize(data) {
+      return (
+        (data.rewardType == 'tokens' && data.rewardCents == 0 && data.rewardTokens == 5 && data.segmentIndex == 0) ||
+        (data.rewardType == 'cash' && data.rewardCents >= 1 && data.rewardCents <= 50000 && data.rewardTokens == 0 && data.segmentIndex in [0, 1, 2, 3, 4, 5, 6])
+      );
+    }
+
+    // Welcome spin category reward check
+    function isAllowedFirstWelcomeSpinPrize(data) {
+      return data.rewardType == 'cash' && data.rewardCents >= 10 && data.rewardCents <= 50000 && data.rewardTokens == 0 && data.segmentIndex in [0, 1, 2, 3, 4];
+    }
+
+    function isEligibleForFirstDollarSpin(uid) {
+      return !exists(/databases/$(database)/documents/spin_accounts/$(uid)) || (
+        get(/databases/$(database)/documents/spin_accounts/$(uid)).data.totalSpinsCount == 0 &&
+        get(/databases/$(database)/documents/spin_accounts/$(uid)).data.welcomeSpinClaimed == false &&
+        get(/databases/$(database)/documents/spin_accounts/$(uid)).data.lastDailySpinDateKey == ''
+      );
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'fullName', 'username', 'referralCode',
+          'referredByUid', 'referredByCode', 'status', 'notificationsEnabled',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'username', 'referralCode',
+          'referredByUid', 'referredByCode', 'status', 'notificationsEnabled',
+          'faceVerifiedForWithdrawal', 'faceVerifiedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 30 && data.username.matches('^[a-zA-Z0-9_]+$') &&
+        data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 20 && data.referralCode.matches('^[A-Z0-9]+$') &&
+        data.referredByUid is string && data.referredByUid.size() <= 128 &&
+        data.referredByCode is string && data.referredByCode.size() <= 20 &&
+        data.status in ['active', 'suspended'] &&
+        data.notificationsEnabled is bool &&
+        (!('faceVerifiedForWithdrawal' in data) || data.faceVerifiedForWithdrawal is bool) &&
+        (!('faceVerifiedAt' in data) || (data.faceVerifiedAt is string && data.faceVerifiedAt.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'username', 'displayName', 'avatarUrl', 'referralCode',
+          'totalEligibleEarningsCents', 'weeklyEarningsCents', 'monthlyEarningsCents',
+          'weekKey', 'monthKey', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'username', 'displayName', 'avatarUrl', 'referralCode',
+          'totalEligibleEarningsCents', 'weeklyEarningsCents', 'monthlyEarningsCents',
+          'weekKey', 'monthKey', 'status', 'hiddenFromLeaderboard', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 30 && data.username.matches('^[a-zA-Z0-9_]+$') &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100 &&
+        data.avatarUrl is string && data.avatarUrl.size() <= 60000 &&
+        data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 20 && data.referralCode.matches('^[A-Z0-9]+$') &&
+        data.totalEligibleEarningsCents is int && data.totalEligibleEarningsCents >= 0 &&
+        data.weeklyEarningsCents is int && data.weeklyEarningsCents >= 0 &&
+        data.monthlyEarningsCents is int && data.monthlyEarningsCents >= 0 &&
+        data.weekKey is string && data.weekKey.size() >= 4 && data.weekKey.size() <= 16 &&
+        data.monthKey is string && data.monthKey.size() >= 4 && data.monthKey.size() <= 16 &&
+        data.status in ['active', 'suspended'] &&
+        (!('hiddenFromLeaderboard' in data) || data.hiddenFromLeaderboard is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameRegistry(data) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 30 && data.username.matches('^[a-zA-Z0-9_]+$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReferralCodeRegistry(data) {
+      return data.keys().hasAll(['uid', 'code', 'username', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'code', 'username', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.code is string && data.code.size() >= 4 && data.code.size() <= 20 && data.code.matches('^[A-Z0-9]+$') &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 30 && data.username.matches('^[a-zA-Z0-9_]+$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWallet(data) {
+      return data.keys().hasAll([
+          'uid', 'availableBalanceCents', 'totalEarningsCents', 'pendingEarningsCents',
+          'totalWithdrawnCents', 'adEarningsCents', 'referralEarningsCents',
+          'dailyAdsWatched', 'dailyAdsDateKey', 'bonusAdSlots',
+          'totalInvited', 'successfulReferrals', 'currentStreak',
+          'lastDailyClaimDateKey', 'lastAdRecordId', 'lastCreditedReferralUid',
+          'lastWithdrawalId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'availableBalanceCents', 'totalEarningsCents', 'pendingEarningsCents',
+          'totalWithdrawnCents', 'adEarningsCents', 'referralEarningsCents',
+          'dailyAdsWatched', 'dailyAdsDateKey', 'bonusAdSlots',
+          'totalInvited', 'successfulReferrals', 'currentStreak',
+          'lastDailyClaimDateKey', 'lastAdRecordId', 'lastCreditedReferralUid',
+          'lastWithdrawalId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.availableBalanceCents is int && data.availableBalanceCents >= 0 &&
+        data.totalEarningsCents is int && data.totalEarningsCents >= 0 &&
+        data.pendingEarningsCents is int && data.pendingEarningsCents >= 0 &&
+        data.totalWithdrawnCents is int && data.totalWithdrawnCents >= 0 &&
+        data.adEarningsCents is int && data.adEarningsCents >= 0 &&
+        data.referralEarningsCents is int && data.referralEarningsCents >= 0 &&
+        data.dailyAdsWatched is int && data.dailyAdsWatched >= 0 && data.dailyAdsWatched <= 1000 &&
+        data.dailyAdsDateKey is string && data.dailyAdsDateKey.size() >= 6 && data.dailyAdsDateKey.size() <= 16 &&
+        data.bonusAdSlots is int && data.bonusAdSlots >= 0 && data.bonusAdSlots <= 10000 &&
+        data.totalInvited is int && data.totalInvited >= 0 &&
+        data.successfulReferrals is int && data.successfulReferrals >= 0 &&
+        data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 7 &&
+        data.lastDailyClaimDateKey is string && data.lastDailyClaimDateKey.size() <= 16 &&
+        data.lastAdRecordId is string && data.lastAdRecordId.size() <= 128 &&
+        data.lastCreditedReferralUid is string && data.lastCreditedReferralUid.size() <= 128 &&
+        data.lastWithdrawalId is string && data.lastWithdrawalId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdAccount(data) {
+      return data.keys().hasAll([
+          'uid', 'availableTokens', 'totalTokensEarned', 'totalTokensUsed',
+          'freeTokensClaimed', 'completedSlotsCount', 'totalSlots',
+          'lastSessionId', 'lastReferralTokenUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'availableTokens', 'totalTokensEarned', 'totalTokensUsed',
+          'freeTokensClaimed', 'completedSlotsCount', 'totalSlots',
+          'lastSessionId', 'lastReferralTokenUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.availableTokens is int && data.availableTokens >= 0 && data.availableTokens <= 100000 &&
+        data.totalTokensEarned is int && data.totalTokensEarned >= 0 && data.totalTokensEarned <= 100000 &&
+        data.totalTokensUsed is int && data.totalTokensUsed >= 0 && data.totalTokensUsed <= 1000 &&
+        data.freeTokensClaimed is bool &&
+        data.completedSlotsCount is int && data.completedSlotsCount >= 0 && data.completedSlotsCount <= 1000 &&
+        data.totalSlots == 1000 &&
+        data.lastSessionId is string && data.lastSessionId.size() <= 128 &&
+        data.lastReferralTokenUid is string && data.lastReferralTokenUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFreeTokenClaim(data) {
+      return data.keys().hasAll(['uid', 'tokensGranted', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'tokensGranted', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.tokensGranted == 5 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdSession(data) {
+      return data.keys().hasAll([
+          'sessionId', 'uid', 'slotNumber', 'selectedAdUrl',
+          'status', 'postbackVerified', 'rewardCents', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'uid', 'slotNumber', 'selectedAdUrl',
+          'status', 'postbackVerified', 'rewardCents', 'createdAt', 'updatedAt'
+        ]) &&
+        data.sessionId is string && data.sessionId.size() >= 8 && data.sessionId.size() <= 128 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 1000 &&
+        data.selectedAdUrl is string && data.selectedAdUrl.size() <= 200 && isApprovedAuctionrUrl(data.selectedAdUrl) &&
+        data.status in ['started', 'opened', 'awaiting_postback', 'completed'] &&
+        data.postbackVerified is bool &&
+        data.rewardCents is int && data.rewardCents >= 0 && data.rewardCents <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdSlotCompletion(data) {
+      return data.keys().hasAll([
+          'slotDocId', 'uid', 'slotNumber', 'sessionId',
+          'selectedAdUrl', 'rewardCents', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'slotDocId', 'uid', 'slotNumber', 'sessionId',
+          'selectedAdUrl', 'rewardCents', 'createdAt'
+        ]) &&
+        data.slotDocId is string && data.slotDocId.size() >= 6 && data.slotDocId.size() <= 128 && data.slotDocId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 1000 &&
+        data.sessionId is string && data.sessionId.size() >= 8 && data.sessionId.size() <= 128 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.selectedAdUrl is string && data.selectedAdUrl.size() <= 200 && isApprovedAuctionrUrl(data.selectedAdUrl) &&
+        data.rewardCents is int && data.rewardCents >= 1 && data.rewardCents <= 200 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdVerification(data) {
+      return data.keys().hasAll([
+          'sessionId', 'uid', 'slotNumber', 'rewardCents', 'secretToken', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'uid', 'slotNumber', 'rewardCents', 'secretToken', 'createdAt'
+        ]) &&
+        data.sessionId is string && data.sessionId.size() >= 8 && data.sessionId.size() <= 128 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 1000 &&
+        data.rewardCents is int && data.rewardCents >= 1 && data.rewardCents <= 200 &&
+        data.secretToken is string && data.secretToken.size() >= 32 && data.secretToken.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidInternalVerifier(data) {
+      return data.keys().hasAll(['secretToken', 'updatedAt']) &&
+        data.keys().hasOnly(['secretToken', 'updatedAt']) &&
+        data.secretToken is string && data.secretToken.size() >= 32 && data.secretToken.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayoutProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'fullLegalName', 'dateOfBirth', 'countryOfResidence', 'completeAddress',
+          'houseNumber', 'street', 'barangayDistrict', 'cityMunicipality', 'provinceState',
+          'postalCode', 'phoneNumber', 'paypalEmail', 'wiseEmail', 'wiseCurrency',
+          'wiseRecipientType', 'wiseAccountReference', 'payoneerEmail', 'bankName',
+          'bankAccountNumber', 'bankAccountType', 'bankCountry', 'bankCurrency',
+          'swiftBic', 'iban', 'routingNumber', 'bankBranchName', 'bankAddress', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'fullLegalName', 'dateOfBirth', 'countryOfResidence', 'completeAddress',
+          'houseNumber', 'street', 'barangayDistrict', 'cityMunicipality', 'provinceState',
+          'postalCode', 'phoneNumber', 'gcashNumber', 'paymayaNumber', 'paypalEmail', 'wiseEmail', 'wiseCurrency',
+          'wiseRecipientType', 'wiseAccountReference', 'payoneerEmail', 'bankName',
+          'bankAccountNumber', 'bankAccountType', 'bankCountry', 'bankCurrency',
+          'swiftBic', 'iban', 'routingNumber', 'bankBranchName', 'bankAddress', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.fullLegalName is string && data.fullLegalName.size() <= 120 &&
+        data.dateOfBirth is string && data.dateOfBirth.size() <= 20 &&
+        data.countryOfResidence is string && data.countryOfResidence.size() <= 80 &&
+        data.completeAddress is string && data.completeAddress.size() <= 240 &&
+        data.houseNumber is string && data.houseNumber.size() <= 60 &&
+        data.street is string && data.street.size() <= 120 &&
+        data.barangayDistrict is string && data.barangayDistrict.size() <= 120 &&
+        data.cityMunicipality is string && data.cityMunicipality.size() <= 120 &&
+        data.provinceState is string && data.provinceState.size() <= 120 &&
+        data.postalCode is string && data.postalCode.size() <= 30 &&
+        data.phoneNumber is string && data.phoneNumber.size() <= 40 &&
+        (!('gcashNumber' in data) || (data.gcashNumber is string && data.gcashNumber.size() <= 40)) &&
+        (!('paymayaNumber' in data) || (data.paymayaNumber is string && data.paymayaNumber.size() <= 40)) &&
+        data.paypalEmail is string && data.paypalEmail.size() <= 254 &&
+        data.wiseEmail is string && data.wiseEmail.size() <= 254 &&
+        data.wiseCurrency is string && data.wiseCurrency.size() <= 12 &&
+        data.wiseRecipientType is string && data.wiseRecipientType.size() <= 40 &&
+        data.wiseAccountReference is string && data.wiseAccountReference.size() <= 120 &&
+        data.payoneerEmail is string && data.payoneerEmail.size() <= 254 &&
+        data.bankName is string && data.bankName.size() <= 120 &&
+        data.bankAccountNumber is string && data.bankAccountNumber.size() <= 64 &&
+        data.bankAccountType is string && data.bankAccountType.size() <= 32 &&
+        data.bankCountry is string && data.bankCountry.size() <= 80 &&
+        data.bankCurrency is string && data.bankCurrency.size() <= 12 &&
+        data.swiftBic is string && data.swiftBic.size() <= 20 &&
+        data.iban is string && data.iban.size() <= 48 &&
+        data.routingNumber is string && data.routingNumber.size() <= 32 &&
+        data.bankBranchName is string && data.bankBranchName.size() <= 120 &&
+        data.bankAddress is string && data.bankAddress.size() <= 240 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWithdrawalPayoutDetails(data) {
+      return data.keys().hasAll([
+          'withdrawalId', 'uid', 'method', 'maskedDestination', 'amountCents',
+          'feeCents', 'netAmountCents', 'processingTimeLabel', 'accountHolderName',
+          'countryOfResidence', 'phoneNumber', 'payoutEmail', 'wiseCurrency',
+          'wiseRecipientType', 'wiseAccountReference', 'bankName', 'bankAccountNumber',
+          'bankAccountType', 'bankCountry', 'bankCurrency', 'swiftBic', 'iban',
+          'routingNumber', 'bankBranchName', 'bankAddress', 'residentialAddress',
+          'city', 'stateProvince', 'postalCode', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'withdrawalId', 'uid', 'method', 'maskedDestination', 'amountCents',
+          'feeCents', 'netAmountCents', 'processingTimeLabel', 'payoutDateLabel',
+          'payoutTimeWindowLabel', 'accountHolderName',
+          'countryOfResidence', 'phoneNumber', 'payoutEmail', 'wiseCurrency',
+          'wiseRecipientType', 'wiseAccountReference', 'bankName', 'bankAccountNumber',
+          'bankAccountType', 'bankCountry', 'bankCurrency', 'swiftBic', 'iban',
+          'routingNumber', 'bankBranchName', 'bankAddress', 'residentialAddress',
+          'city', 'stateProvince', 'postalCode', 'createdAt'
+        ]) &&
+        data.withdrawalId is string && data.withdrawalId.size() >= 1 && data.withdrawalId.size() <= 128 && data.withdrawalId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.method in ['GCash', 'PayMaya'] &&
+        data.maskedDestination is string && data.maskedDestination.size() >= 3 && data.maskedDestination.size() <= 120 &&
+        data.amountCents is int && data.amountCents >= 50000 && data.amountCents <= 100000000 &&
+        data.feeCents is int && data.feeCents >= 0 && data.feeCents < data.amountCents &&
+        data.netAmountCents is int && data.netAmountCents == data.amountCents - data.feeCents &&
+        data.processingTimeLabel is string && data.processingTimeLabel.size() <= 120 &&
+        (!('payoutDateLabel' in data) || (data.payoutDateLabel is string && data.payoutDateLabel.size() <= 80)) &&
+        (!('payoutTimeWindowLabel' in data) || (data.payoutTimeWindowLabel is string && data.payoutTimeWindowLabel.size() <= 80)) &&
+        data.accountHolderName is string && data.accountHolderName.size() >= 2 && data.accountHolderName.size() <= 120 &&
+        data.countryOfResidence is string && data.countryOfResidence.size() >= 2 && data.countryOfResidence.size() <= 80 &&
+        data.phoneNumber is string && data.phoneNumber.size() >= 6 && data.phoneNumber.size() <= 40 &&
+        data.payoutEmail is string && data.payoutEmail.size() <= 254 &&
+        data.wiseCurrency is string && data.wiseCurrency.size() <= 12 &&
+        data.wiseRecipientType is string && data.wiseRecipientType.size() <= 40 &&
+        data.wiseAccountReference is string && data.wiseAccountReference.size() <= 120 &&
+        data.bankName is string && data.bankName.size() <= 120 &&
+        data.bankAccountNumber is string && data.bankAccountNumber.size() <= 64 &&
+        data.bankAccountType is string && data.bankAccountType.size() <= 32 &&
+        data.bankCountry is string && data.bankCountry.size() <= 80 &&
+        data.bankCurrency is string && data.bankCurrency.size() <= 12 &&
+        data.swiftBic is string && data.swiftBic.size() <= 20 &&
+        data.iban is string && data.iban.size() <= 48 &&
+        data.routingNumber is string && data.routingNumber.size() <= 32 &&
+        data.bankBranchName is string && data.bankBranchName.size() <= 120 &&
+        data.bankAddress is string && data.bankAddress.size() <= 240 &&
+        data.residentialAddress is string && data.residentialAddress.size() <= 240 &&
+        data.city is string && data.city.size() <= 120 &&
+        data.stateProvince is string && data.stateProvince.size() <= 120 &&
+        data.postalCode is string && data.postalCode.size() <= 30 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWithdrawalVerification(data) {
+      return data.keys().hasAll([
+          'withdrawalId', 'uid', 'method', 'amountCents', 'feeCents',
+          'netAmountCents', 'maskedDestination', 'verifierKey', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'withdrawalId', 'uid', 'method', 'amountCents', 'feeCents',
+          'netAmountCents', 'maskedDestination', 'verifierKey', 'createdAt'
+        ]) &&
+        data.withdrawalId is string && data.withdrawalId.size() >= 1 && data.withdrawalId.size() <= 128 && data.withdrawalId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.method in ['GCash', 'PayMaya'] &&
+        data.amountCents is int && data.amountCents >= 50000 && data.amountCents <= 100000000 &&
+        data.feeCents is int && data.feeCents >= 0 && data.feeCents < data.amountCents &&
+        data.netAmountCents is int && data.netAmountCents == data.amountCents - data.feeCents &&
+        data.maskedDestination is string && data.maskedDestination.size() >= 3 && data.maskedDestination.size() <= 120 &&
+        isValidServerVerifierKey(data.verifierKey) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWithdrawalSettings(data) {
+      return data.keys().hasAll([
+          'processingFeeCents', 'estimatedProcessingTime',
+          'paypalEnabled', 'wiseEnabled', 'payoneerEnabled', 'bankTransferEnabled',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'processingFeeCents', 'estimatedProcessingTime',
+          'gcashEnabled', 'paymayaEnabled',
+          'paypalEnabled', 'wiseEnabled', 'payoneerEnabled', 'bankTransferEnabled',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.processingFeeCents is int && data.processingFeeCents >= 0 && data.processingFeeCents <= 5000 &&
+        data.estimatedProcessingTime is string && data.estimatedProcessingTime.size() <= 120 &&
+        (!('gcashEnabled' in data) || data.gcashEnabled is bool) &&
+        (!('paymayaEnabled' in data) || data.paymayaEnabled is bool) &&
+        data.paypalEnabled is bool &&
+        data.wiseEnabled is bool &&
+        data.payoneerEnabled is bool &&
+        data.bankTransferEnabled is bool &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSpinAccount(data) {
+      return data.keys().hasAll([
+          'uid', 'welcomeSpinClaimed', 'lastDailySpinDateKey', 'totalSpinsCount',
+          'totalSpinCashCents', 'totalSpinTokensEarned', 'lastSpinId',
+          'telegramPopupSeen', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'welcomeSpinClaimed', 'lastDailySpinDateKey', 'totalSpinsCount',
+          'totalSpinCashCents', 'totalSpinTokensEarned', 'lastSpinId',
+          'bonusSpins', 'telegramPopupSeen', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.welcomeSpinClaimed is bool &&
+        data.lastDailySpinDateKey is string && data.lastDailySpinDateKey.size() <= 16 &&
+        data.totalSpinsCount is int && data.totalSpinsCount >= 0 && data.totalSpinsCount <= 100000 &&
+        data.totalSpinCashCents is int && data.totalSpinCashCents >= 0 && data.totalSpinCashCents <= 100000000 &&
+        data.totalSpinTokensEarned is int && data.totalSpinTokensEarned >= 0 && data.totalSpinTokensEarned <= 100000 &&
+        data.lastSpinId is string && data.lastSpinId.size() <= 128 &&
+        (!('bonusSpins' in data) || (data.bonusSpins is int && data.bonusSpins >= 0 && data.bonusSpins <= 100000)) &&
+        data.telegramPopupSeen is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWheelSpinRecord(data) {
+      return data.keys().hasAll([
+          'spinId', 'uid', 'spinType', 'segmentIndex', 'segmentLabel',
+          'rewardType', 'rewardCents', 'rewardTokens', 'dateKey', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'spinId', 'uid', 'spinType', 'segmentIndex', 'segmentLabel',
+          'rewardType', 'rewardCents', 'rewardTokens', 'dateKey', 'createdAt'
+        ]) &&
+        data.spinId is string && data.spinId.size() >= 4 && data.spinId.size() <= 128 && data.spinId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.spinType in ['welcome', 'daily', 'referral', 'task', 'low_reward'] &&
+        data.segmentIndex is int && data.segmentIndex in [0, 1, 2, 3, 4, 5, 6] &&
+        data.segmentLabel is string && data.segmentLabel.size() >= 2 && data.segmentLabel.size() <= 40 &&
+        data.rewardType in ['cash', 'tokens'] &&
+        data.rewardCents is int && data.rewardCents >= 0 && data.rewardCents <= 50000 &&
+        data.rewardTokens is int && data.rewardTokens in [0, 5] &&
+        (isAllowedDailySpinPrize(data) || isAllowedFirstWelcomeSpinPrize(data)) &&
+        data.dateKey is string && data.dateKey.size() >= 6 && data.dateKey.size() <= 16 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSpinVerification(data) {
+      return data.keys().hasAll([
+          'spinId', 'uid', 'spinType', 'segmentIndex', 'segmentLabel',
+          'rewardType', 'rewardCents', 'rewardTokens', 'dateKey', 'verifierKey', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'spinId', 'uid', 'spinType', 'segmentIndex', 'segmentLabel',
+          'rewardType', 'rewardCents', 'rewardTokens', 'dateKey', 'verifierKey', 'createdAt'
+        ]) &&
+        data.spinId is string && data.spinId.size() >= 4 && data.spinId.size() <= 128 && data.spinId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.spinType in ['welcome', 'daily', 'referral', 'task', 'low_reward'] &&
+        data.segmentIndex is int && data.segmentIndex in [0, 1, 2, 3, 4, 5, 6] &&
+        data.segmentLabel is string && data.segmentLabel.size() >= 2 && data.segmentLabel.size() <= 40 &&
+        data.rewardType in ['cash', 'tokens'] &&
+        data.rewardCents is int && data.rewardCents >= 0 && data.rewardCents <= 50000 &&
+        data.rewardTokens is int && data.rewardTokens in [0, 5] &&
+        (isAllowedDailySpinPrize(data) || isAllowedFirstWelcomeSpinPrize(data)) &&
+        data.dateKey is string && data.dateKey.size() >= 6 && data.dateKey.size() <= 16 &&
+        isValidServerVerifierKey(data.verifierKey) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'txId', 'uid', 'type', 'direction', 'amountCents',
+          'status', 'title', 'description', 'referenceId', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'txId', 'uid', 'type', 'direction', 'amountCents', 'rewardSpins',
+          'status', 'title', 'description', 'referenceId', 'createdAt'
+        ]) &&
+        data.txId is string && data.txId.size() >= 1 && data.txId.size() <= 128 && data.txId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.type in [
+          'watch_ad', 'welcome_tokens', 'welcome_spin', 'daily_spin_cash', 'daily_spin_tokens',
+          'wheel_spin_reward', 'referral_spin_bonus', 'task_spin_bonus',
+          'daily_bonus', 'referral_bonus', 'task_reward', 'leaderboard_prize',
+          'withdrawal_hold', 'withdrawal_paid', 'withdrawal_refund',
+          'shop_redemption', 'shop_refund', 'cellphone_free_order', 'campaign_points'
+        ] &&
+        data.direction in ['credit', 'debit'] &&
+        data.amountCents is int &&
+        (!('rewardSpins' in data) || (data.rewardSpins is int && data.rewardSpins >= 0 && data.rewardSpins <= 100)) &&
+        (
+          (data.type in ['welcome_tokens', 'daily_spin_tokens', 'referral_spin_bonus', 'task_spin_bonus', 'cellphone_free_order', 'campaign_points'] && data.amountCents == 0) ||
+          (data.type in ['referral_bonus', 'task_reward', 'daily_bonus'] && data.amountCents >= 0) ||
+          (!(data.type in ['welcome_tokens', 'daily_spin_tokens', 'referral_spin_bonus', 'task_spin_bonus', 'cellphone_free_order', 'campaign_points', 'referral_bonus', 'task_reward', 'daily_bonus']) && data.amountCents > 0)
+        ) &&
+        data.amountCents <= 100000000 &&
+        data.status in ['completed', 'pending', 'rejected'] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() >= 2 && data.description.size() <= 300 &&
+        data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWatchAdRecord(data) {
+      return data.keys().hasAll([
+          'recordId', 'uid', 'adUnitPath', 'sessionNonce',
+          'rewardCents', 'dateKey', 'watchDurationSec', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'recordId', 'uid', 'adUnitPath', 'sessionNonce',
+          'rewardCents', 'dateKey', 'watchDurationSec', 'createdAt'
+        ]) &&
+        data.recordId is string && data.recordId.size() >= 1 && data.recordId.size() <= 128 && data.recordId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.adUnitPath is string && data.adUnitPath.size() >= 3 && data.adUnitPath.size() <= 200 &&
+        data.sessionNonce is string && data.sessionNonce.size() >= 8 && data.sessionNonce.size() <= 128 &&
+        data.rewardCents is int && data.rewardCents >= 1 && data.rewardCents <= 200 &&
+        data.dateKey is string && data.dateKey.size() >= 6 && data.dateKey.size() <= 16 &&
+        data.watchDurationSec is int && data.watchDurationSec >= 5 && data.watchDurationSec <= 600 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDailyBonusRecord(data) {
+      return data.keys().hasAll([
+          'claimId', 'uid', 'dateKey', 'claimYear', 'claimMonth', 'claimDay',
+          'streakDay', 'rewardCents', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'claimId', 'uid', 'dateKey', 'claimYear', 'claimMonth', 'claimDay',
+          'streakDay', 'rewardCents', 'rewardSpins', 'createdAt'
+        ]) &&
+        data.claimId is string && data.claimId.size() >= 3 && data.claimId.size() <= 128 && data.claimId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.dateKey is string && data.dateKey.size() >= 6 && data.dateKey.size() <= 16 &&
+        data.claimYear is int && data.claimYear >= 2024 && data.claimYear <= 2100 &&
+        data.claimMonth is int && data.claimMonth >= 1 && data.claimMonth <= 12 &&
+        data.claimDay is int && data.claimDay >= 1 && data.claimDay <= 31 &&
+        data.streakDay is int && data.streakDay >= 1 && data.streakDay <= 7 &&
+        (!('rewardSpins' in data) || (data.rewardSpins is int && data.rewardSpins >= 0 && data.rewardSpins <= 100)) &&
+        data.rewardCents is int && data.rewardCents >= 0 && data.rewardCents <= 20000 &&
+        (data.rewardCents > 0 || (data.streakDay == 3 && 'rewardSpins' in data && data.rewardSpins == 5)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReferralRecord(data) {
+      return data.keys().hasAll([
+          'referredUid', 'referredUsername', 'inviterUid', 'inviterCode',
+          'cashRewardCents', 'bonusAdsGranted', 'status', 'creditedToWallet',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'referredUid', 'referredUsername', 'inviterUid', 'inviterCode',
+          'cashRewardCents', 'bonusAdsGranted', 'referredTotalEarningsCents',
+          'milestone50Paid', 'milestone50PaidAt', 'milestone500Paid', 'milestone500PaidAt',
+          'milestoneRewardCents', 'status', 'creditedToWallet',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.referredUid is string && data.referredUid.size() >= 1 && data.referredUid.size() <= 128 && data.referredUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.referredUsername is string && data.referredUsername.size() >= 3 && data.referredUsername.size() <= 30 &&
+        data.inviterUid is string && data.inviterUid.size() >= 1 && data.inviterUid.size() <= 128 && data.inviterUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.referredUid != data.inviterUid &&
+        data.inviterCode is string && data.inviterCode.size() >= 4 && data.inviterCode.size() <= 20 &&
+        data.cashRewardCents is int && data.cashRewardCents >= 0 && data.cashRewardCents <= 300 &&
+        data.bonusAdsGranted is int && data.bonusAdsGranted >= 1 && data.bonusAdsGranted <= 3 &&
+        (!('referredTotalEarningsCents' in data) || (data.referredTotalEarningsCents is int && data.referredTotalEarningsCents >= 0 && data.referredTotalEarningsCents <= 100000000)) &&
+        (!('milestone50Paid' in data) || data.milestone50Paid is bool) &&
+        (!('milestone50PaidAt' in data) || (data.milestone50PaidAt is string && data.milestone50PaidAt.size() <= 40)) &&
+        (!('milestone500Paid' in data) || data.milestone500Paid is bool) &&
+        (!('milestone500PaidAt' in data) || (data.milestone500PaidAt is string && data.milestone500PaidAt.size() <= 40)) &&
+        (!('milestoneRewardCents' in data) || (data.milestoneRewardCents is int && data.milestoneRewardCents >= 0 && data.milestoneRewardCents <= 100000)) &&
+        data.status in ['verified', 'flagged'] &&
+        data.creditedToWallet is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll([
+          'taskId', 'title', 'description', 'instructions', 'category',
+          'targetUrl', 'rewardCents', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'taskId', 'title', 'description', 'instructions', 'category',
+          'targetUrl', 'rewardCents', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 128 && data.taskId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() >= 5 && data.description.size() <= 400 &&
+        data.instructions is string && data.instructions.size() >= 5 && data.instructions.size() <= 1500 &&
+        data.category in ['telegram', 'facebook', 'download', 'video', 'social', 'website'] &&
+        data.targetUrl is string && data.targetUrl.size() <= 500 &&
+        data.rewardCents is int && data.rewardCents >= 5 && data.rewardCents <= 100000 &&
+        data.isActive is bool &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTaskSubmission(data) {
+      return data.keys().hasAll([
+          'submissionId', 'taskId', 'taskTitle', 'uid', 'username',
+          'rewardCents', 'status', 'proofText', 'proofImageDataUrl',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'submissionId', 'taskId', 'taskTitle', 'uid', 'username',
+          'rewardCents', 'status', 'proofText', 'proofImageDataUrl',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ]) &&
+        data.submissionId is string && data.submissionId.size() >= 3 && data.submissionId.size() <= 128 && data.submissionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 128 && data.taskId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.taskTitle is string && data.taskTitle.size() >= 3 && data.taskTitle.size() <= 120 &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 30 &&
+        data.rewardCents is int && data.rewardCents >= 5 && data.rewardCents <= 100000 &&
+        data.status in ['in_progress', 'pending', 'approved', 'rejected'] &&
+        data.proofText is string && data.proofText.size() <= 1000 &&
+        data.proofImageDataUrl is string && data.proofImageDataUrl.size() <= 250000 &&
+        data.rejectionReason is string && data.rejectionReason.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Supports both legacy 11-field GCash/Maya requests and upgraded 14-field PayPal/Wise/Payoneer/Bank Transfer requests
+    function isValidWithdrawalRequest(data) {
+      return data.keys().hasAll([
+          'withdrawalId', 'uid', 'username', 'method', 'accountName',
+          'accountNumber', 'amountCents', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'withdrawalId', 'uid', 'username', 'method', 'accountName',
+          'accountNumber', 'amountCents', 'feeCents', 'netAmountCents',
+          'processingTimeLabel', 'bankName', 'payoutDateLabel', 'payoutTimeWindowLabel',
+          'status', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.withdrawalId is string && data.withdrawalId.size() >= 1 && data.withdrawalId.size() <= 128 && data.withdrawalId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 30 &&
+        data.method in ['GCash', 'PayMaya', 'Maya', 'PayPal', 'Wise', 'Payoneer', 'Bank Transfer'] &&
+        data.accountName is string && data.accountName.size() >= 2 && data.accountName.size() <= 120 &&
+        data.accountNumber is string && data.accountNumber.size() >= 3 && data.accountNumber.size() <= 120 &&
+        data.amountCents is int && data.amountCents >= 50000 && data.amountCents <= 100000000 &&
+        (!('feeCents' in data) || (data.feeCents is int && data.feeCents >= 0 && data.feeCents < data.amountCents)) &&
+        (!('netAmountCents' in data) || (data.netAmountCents is int && data.netAmountCents > 0 && data.netAmountCents <= data.amountCents)) &&
+        (!('processingTimeLabel' in data) || (data.processingTimeLabel is string && data.processingTimeLabel.size() <= 120)) &&
+        (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 120)) &&
+        (!('payoutDateLabel' in data) || (data.payoutDateLabel is string && data.payoutDateLabel.size() <= 80)) &&
+        (!('payoutTimeWindowLabel' in data) || (data.payoutTimeWindowLabel is string && data.payoutTimeWindowLabel.size() <= 80)) &&
+        data.status in ['pending', 'processing', 'approved', 'rejected', 'paid'] &&
+        data.adminNote is string && data.adminNote.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'notifId', 'uid', 'type', 'title', 'message',
+          'isRead', 'amountCents', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'notifId', 'uid', 'type', 'title', 'message',
+          'isRead', 'amountCents', 'createdAt', 'updatedAt'
+        ]) &&
+        data.notifId is string && data.notifId.size() >= 1 && data.notifId.size() <= 128 && data.notifId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.type in [
+          'watch_ad', 'welcome_tokens', 'welcome_spin', 'daily_spin_cash', 'daily_spin_tokens',
+          'wheel_spin_reward', 'referral_spin_bonus', 'task_spin_bonus', 'campaign_update', 'cellphone_points',
+          'daily_bonus', 'referral', 'task_approved', 'task_rejected', 'leaderboard_prize',
+          'withdrawal_approved', 'withdrawal_rejected', 'shop_redemption', 'shop_status',
+          'announcement'
+        ] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
+        data.isRead is bool &&
+        data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 100000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminSettings(data) {
+      return data.keys().hasAll([
+          'dailyAdLimit', 'minAdRewardCents', 'maxAdRewardCents',
+          'minReferralRewardCents', 'maxReferralRewardCents', 'referralBonusAds',
+          'minWithdrawalCents', 'day1Cents', 'day2Cents', 'day3Cents',
+          'day4Cents', 'day5Cents', 'day6Cents', 'day7Cents',
+          'gamRewardedAdUnitPath', 'adWatchSeconds',
+          'announcementTitle', 'announcementBody', 'announcementActive',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'dailyAdLimit', 'minAdRewardCents', 'maxAdRewardCents',
+          'minReferralRewardCents', 'maxReferralRewardCents', 'referralBonusAds',
+          'minWithdrawalCents', 'day1Cents', 'day2Cents', 'day3Cents', 'day3Spins',
+          'day4Cents', 'day5Cents', 'day6Cents', 'day7Cents',
+          'gamRewardedAdUnitPath', 'adWatchSeconds',
+          'announcementTitle', 'announcementBody', 'announcementActive',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.dailyAdLimit is int && data.dailyAdLimit >= 1 && data.dailyAdLimit <= 1000 &&
+        data.minAdRewardCents is int && data.minAdRewardCents >= 1 && data.minAdRewardCents <= 500 &&
+        data.maxAdRewardCents is int && data.maxAdRewardCents >= data.minAdRewardCents && data.maxAdRewardCents <= 500 &&
+        data.minReferralRewardCents is int && data.minReferralRewardCents >= 0 && data.minReferralRewardCents <= 300 &&
+        data.maxReferralRewardCents is int && data.maxReferralRewardCents >= data.minReferralRewardCents && data.maxReferralRewardCents <= 300 &&
+        data.referralBonusAds is int && data.referralBonusAds >= 1 && data.referralBonusAds <= 10 &&
+        data.minWithdrawalCents is int && data.minWithdrawalCents >= 50000 && data.minWithdrawalCents <= 10000000 &&
+        data.day1Cents is int && data.day1Cents >= 1 && data.day1Cents <= 20000 &&
+        data.day2Cents is int && data.day2Cents >= 1 && data.day2Cents <= 20000 &&
+        data.day3Cents is int && data.day3Cents >= 0 && data.day3Cents <= 20000 &&
+        (!('day3Spins' in data) || (data.day3Spins is int && data.day3Spins >= 0 && data.day3Spins <= 100)) &&
+        data.day4Cents is int && data.day4Cents >= 1 && data.day4Cents <= 20000 &&
+        data.day5Cents is int && data.day5Cents >= 1 && data.day5Cents <= 20000 &&
+        data.day6Cents is int && data.day6Cents >= 1 && data.day6Cents <= 20000 &&
+        data.day7Cents is int && data.day7Cents >= 1 && data.day7Cents <= 20000 &&
+        data.gamRewardedAdUnitPath is string && data.gamRewardedAdUnitPath.size() <= 200 &&
+        data.adWatchSeconds is int && data.adWatchSeconds >= 5 && data.adWatchSeconds <= 120 &&
+        data.announcementTitle is string && data.announcementTitle.size() <= 120 &&
+        data.announcementBody is string && data.announcementBody.size() <= 500 &&
+        data.announcementActive is bool &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidShopProduct(data) {
+      return data.keys().hasAll([
+          'productId', 'sortOrder', 'brand', 'category', 'name', 'seriesLabel',
+          'priceCents', 'specs', 'imageUrl', 'stock', 'enabled', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'productId', 'sortOrder', 'brand', 'category', 'name', 'seriesLabel',
+          'priceCents', 'specs', 'imageUrl', 'stock', 'enabled', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.productId is string && data.productId.size() >= 2 && data.productId.size() <= 80 && data.productId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 40 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.seriesLabel is string && data.seriesLabel.size() >= 2 && data.seriesLabel.size() <= 80 &&
+        data.priceCents is int && data.priceCents >= 100 && data.priceCents <= 50000000 &&
+        data.specs is string && data.specs.size() >= 2 && data.specs.size() <= 200 &&
+        data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 350000 &&
+        data.stock is int && data.stock >= 0 && data.stock <= 100000 &&
+        data.enabled is bool &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShopRedemption(data) {
+      return data.keys().hasAll([
+          'redemptionId', 'referenceNumber', 'uid', 'username', 'userEmail',
+          'productId', 'productName', 'productBrand', 'productImageUrl', 'amountCents',
+          'recipientName', 'contactPhone', 'shippingAddress',
+          'status', 'adminNote', 'trackingNumber', 'refunded', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'redemptionId', 'referenceNumber', 'uid', 'username', 'userEmail',
+          'productId', 'productName', 'productBrand', 'productImageUrl', 'amountCents',
+          'orderType', 'recipientName', 'contactPhone', 'shippingAddress',
+          'barangay', 'city', 'province', 'zipCode', 'shippingFeeCents',
+          'estimatedDeliveryLabel', 'pointsUsedBasis',
+          'status', 'adminNote', 'trackingNumber', 'refunded', 'createdAt', 'updatedAt'
+        ]) &&
+        data.redemptionId is string && data.redemptionId.size() >= 8 && data.redemptionId.size() <= 128 && data.redemptionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.referenceNumber is string && data.referenceNumber.size() >= 6 && data.referenceNumber.size() <= 40 && data.referenceNumber.matches('^[A-Z0-9\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 254 &&
+        data.productId is string && data.productId.size() >= 2 && data.productId.size() <= 80 && data.productId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 100 &&
+        data.productBrand is string && data.productBrand.size() >= 1 && data.productBrand.size() <= 40 &&
+        data.productImageUrl is string && data.productImageUrl.size() >= 1 && data.productImageUrl.size() <= 350000 &&
+        data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 50000000 &&
+        (!('orderType' in data) || data.orderType in ['paid_shop', 'free_cellphone']) &&
+        data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 120 &&
+        data.contactPhone is string && data.contactPhone.size() <= 40 &&
+        data.shippingAddress is string && data.shippingAddress.size() <= 300 &&
+        (!('barangay' in data) || (data.barangay is string && data.barangay.size() <= 120)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 120)) &&
+        (!('province' in data) || (data.province is string && data.province.size() <= 120)) &&
+        (!('zipCode' in data) || (data.zipCode is string && data.zipCode.size() <= 20)) &&
+        (!('shippingFeeCents' in data) || (data.shippingFeeCents is int && data.shippingFeeCents >= 0 && data.shippingFeeCents <= 100000)) &&
+        (!('estimatedDeliveryLabel' in data) || (data.estimatedDeliveryLabel is string && data.estimatedDeliveryLabel.size() <= 120)) &&
+        (!('pointsUsedBasis' in data) || (data.pointsUsedBasis is int && data.pointsUsedBasis >= 0 && data.pointsUsedBasis <= 100000)) &&
+        data.status in ['pending', 'approved', 'processing', 'shipped', 'in_transit', 'delivered', 'rejected', 'cancelled'] &&
+        data.adminNote is string && data.adminNote.size() <= 300 &&
+        data.trackingNumber is string && data.trackingNumber.size() <= 100 &&
+        data.refunded is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCampaignExpiration(data) {
+      return data.keys().hasAll([
+          'uid', 'campaignType', 'status', 'startedAtMs', 'expiresAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'campaignType', 'status', 'startedAtMs', 'expiresAtMs', 'completedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.campaignType in ['none', 'redeem_coins', 'free_cellphone'] &&
+        data.status in ['idle', 'active', 'expired', 'completed'] &&
+        data.startedAtMs is int && data.startedAtMs >= 0 &&
+        data.expiresAtMs is int && data.expiresAtMs >= 0 &&
+        (!('completedAtMs' in data) || (data.completedAtMs is int && data.completedAtMs >= 0)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSpinBalance(data) {
+      return data.keys().hasAll([
+          'uid', 'availableSpins', 'welcomeSpinsGranted', 'welcomeSequenceIndex',
+          'cumulativeWheelRewardCents', 'referralSpinsEarned', 'taskSpinsEarned',
+          'totalSpinsUsed', 'lastSpinId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'availableSpins', 'welcomeSpinsGranted', 'welcomeSequenceIndex',
+          'cumulativeWheelRewardCents', 'referralSpinsEarned', 'taskSpinsEarned',
+          'totalSpinsUsed', 'lastSpinId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.availableSpins is int && data.availableSpins >= 0 && data.availableSpins <= 100000 &&
+        data.welcomeSpinsGranted is int && data.welcomeSpinsGranted >= 0 && data.welcomeSpinsGranted <= 10 &&
+        data.welcomeSequenceIndex is int && data.welcomeSequenceIndex >= 0 && data.welcomeSequenceIndex <= 100000 &&
+        data.cumulativeWheelRewardCents is int && data.cumulativeWheelRewardCents >= 0 && data.cumulativeWheelRewardCents <= 100000000 &&
+        data.referralSpinsEarned is int && data.referralSpinsEarned >= 0 && data.referralSpinsEarned <= 100000 &&
+        data.taskSpinsEarned is int && data.taskSpinsEarned >= 0 && data.taskSpinsEarned <= 100000 &&
+        data.totalSpinsUsed is int && data.totalSpinsUsed >= 0 && data.totalSpinsUsed <= 100000 &&
+        data.lastSpinId is string && data.lastSpinId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCellphonePoints(data) {
+      return data.keys().hasAll([
+          'uid', 'selectedProductId', 'selectedProductName', 'selectedProductImageUrl',
+          'selectedProductRefPriceCents', 'currentPointsBasis', 'requiredPointsBasis',
+          'claimedBonusMilestones', 'referralPointsEarnedBasis', 'redeemedOrderId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'selectedProductId', 'selectedProductName', 'selectedProductImageUrl',
+          'selectedProductRefPriceCents', 'currentPointsBasis', 'requiredPointsBasis',
+          'claimedBonusMilestones', 'referralPointsEarnedBasis', 'redeemedOrderId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.selectedProductId is string && data.selectedProductId.size() <= 80 &&
+        data.selectedProductName is string && data.selectedProductName.size() <= 120 &&
+        data.selectedProductImageUrl is string && data.selectedProductImageUrl.size() <= 350000 &&
+        data.selectedProductRefPriceCents is int && data.selectedProductRefPriceCents >= 0 && data.selectedProductRefPriceCents <= 50000000 &&
+        data.currentPointsBasis is int && data.currentPointsBasis >= 0 && data.currentPointsBasis <= 100000 &&
+        data.requiredPointsBasis is int && data.requiredPointsBasis >= 100 && data.requiredPointsBasis <= 100000 &&
+        data.claimedBonusMilestones is list && data.claimedBonusMilestones.size() <= 10 &&
+        data.referralPointsEarnedBasis is int && data.referralPointsEarnedBasis >= 0 && data.referralPointsEarnedBasis <= 100000 &&
+        data.redeemedOrderId is string && data.redeemedOrderId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPointTransaction(data) {
+      return data.keys().hasAll([
+          'pointTxId', 'uid', 'productId', 'source', 'pointsDeltaBasis',
+          'title', 'description', 'referenceId', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'pointTxId', 'uid', 'productId', 'source', 'pointsDeltaBasis',
+          'title', 'description', 'referenceId', 'createdAt'
+        ]) &&
+        data.pointTxId is string && data.pointTxId.size() >= 4 && data.pointTxId.size() <= 128 && data.pointTxId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.productId is string && data.productId.size() <= 80 &&
+        data.source in ['bonus_milestone_1', 'bonus_milestone_2', 'bonus_milestone_3', 'referral_points', 'redemption_Reset'] &&
+        data.pointsDeltaBasis is int && data.pointsDeltaBasis >= -100000 && data.pointsDeltaBasis <= 100000 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() >= 2 && data.description.size() <= 300 &&
+        data.referenceId is string && data.referenceId.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTaskVerification(data) {
+      return data.keys().hasAll([
+          'submissionId', 'uid', 'taskId', 'status', 'spinsCredited',
+          'verificationMode', 'reviewNote', 'submittedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'submissionId', 'uid', 'taskId', 'status', 'spinsCredited',
+          'verificationMode', 'reviewNote', 'submittedAt', 'updatedAt'
+        ]) &&
+        data.submissionId is string && data.submissionId.size() >= 4 && data.submissionId.size() <= 128 && data.submissionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.taskId is string && data.taskId.size() >= 2 && data.taskId.size() <= 80 &&
+        data.status in ['pending_review', 'approved', 'rejected'] &&
+        data.spinsCredited is int && data.spinsCredited in [0, 5] &&
+        data.verificationMode is string && data.verificationMode.size() >= 2 && data.verificationMode.size() <= 60 &&
+        data.reviewNote is string && data.reviewNote.size() <= 400 &&
+        data.submittedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerServiceThread(data) {
+      return data.keys().hasAll([
+          'uid', 'username', 'lastMessagePreview', 'lastMessageAtMs',
+          'messageCount', 'escalationRequested', 'lastTopicTag', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'username', 'lastMessagePreview', 'lastMessageAtMs',
+          'messageCount', 'escalationRequested', 'lastTopicTag', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+        data.lastMessagePreview is string && data.lastMessagePreview.size() <= 240 &&
+        data.lastMessageAtMs is int && data.lastMessageAtMs >= 0 && data.lastMessageAtMs <= 9999999999999 &&
+        data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 10000 &&
+        data.escalationRequested is bool &&
+        data.lastTopicTag is string && data.lastTopicTag.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerServiceMessage(data) {
+      return data.keys().hasAll([
+          'msgId', 'uid', 'role', 'content', 'topicTag',
+          'needsAdminReview', 'clientTimestampMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'msgId', 'uid', 'role', 'content', 'topicTag',
+          'needsAdminReview', 'clientTimestampMs', 'createdAt'
+        ]) &&
+        isValidId(data.msgId) &&
+        data.msgId.size() >= 4 &&
+        isValidId(data.uid) &&
+        data.role in ['user', 'agent'] &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 4000 &&
+        data.topicTag is string && data.topicTag.size() <= 40 &&
+        data.needsAdminReview is bool &&
+        data.clientTimestampMs is int && data.clientTimestampMs >= 0 && data.clientTimestampMs <= 9999999999999 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 0A. Non-Readable Atomic Server Write Proofs (Blocks Any Unauthenticated Client Spoofing)
+    match /server_write_proofs/{proofId} {
+      allow read: if false;
+      allow create, update: if isValidId(proofId) &&
+        isValidServerWriteProof(incoming()) &&
+        incoming().proofId == proofId &&
+        incoming().uid == proofId &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 0B. HMAC-Keyed Cloud Password Credentials (160-bit unguessable credId; list strictly forbidden)
+    match /vauls_credentials/{credId} {
+      allow get: if isCredentialDocId(credId);
+      allow list: if false;
+      allow create: if isCredentialDocId(credId) &&
+        isValidVaulsCredential(incoming()) &&
+        incoming().credId == credId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(incoming().uid);
+      allow update: if isCredentialDocId(credId) &&
+        isValidVaulsCredential(incoming()) &&
+        incoming().credId == existing().credId &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().username == existing().username &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(existing().uid);
+      allow delete: if false;
+    }
+
+    // 0C. HMAC-Keyed Username -> Credential Lookup (160-bit unguessable lookupId; list strictly forbidden)
+    match /vauls_username_lookup/{lookupId} {
+      allow get: if isUsernameLookupId(lookupId);
+      allow list: if false;
+      allow create: if isUsernameLookupId(lookupId) &&
+        isValidVaulsUsernameLookup(incoming()) &&
+        incoming().lookupId == lookupId &&
+        incoming().createdAt == request.time &&
+        hasServerProof(incoming().uid);
+      allow update, delete: if false;
+    }
+
+    // 0D. HMAC-Keyed Per-User Private Cloud State & Ledger Vault (160-bit unguessable vaultKey; list strictly forbidden)
+    match /server_vaults/{vaultKey} {
+      allow get: if isVaultDocId(vaultKey);
+      allow list: if false;
+      allow create, update: if isVaultDocId(vaultKey) &&
+        isValidServerVault(incoming()) &&
+        incoming().vaultKey == vaultKey &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(incoming().uid);
+      allow delete: if false;
+    }
+
+    // 1. Private Users Collection (PII Isolated — strictly owner/admin read)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (
+        isCapabilityUid(userId) ||
+        (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == userId &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(userId) ||
+          (
+            isVerifiedUser() &&
+            userId == request.auth.uid &&
+            (!('faceVerifiedForWithdrawal' in incoming()) || incoming().faceVerifiedForWithdrawal == false) &&
+            (!('faceVerifiedAt' in incoming()) || incoming().faceVerifiedAt == '') &&
+            existsAfter(/databases/$(database)/documents/profiles/$(userId)) &&
+            existsAfter(/databases/$(database)/documents/wallets/$(userId))
+          )
+        );
+      allow update: if isValidId(userId) &&
+        isValidUser(incoming()) && (
+          (
+            hasServerProof(userId) &&
+            incoming().uid == existing().uid &&
+            incoming().email == existing().email &&
+            incoming().username == existing().username &&
+            (incoming().createdAt == existing().createdAt || incoming().createdAt is timestamp) &&
+            incoming().updatedAt == request.time
+          ) ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            existing().status == 'active' &&
+            incoming().uid == existing().uid &&
+            incoming().email == existing().email &&
+            incoming().username == existing().username &&
+            incoming().referralCode == existing().referralCode &&
+            incoming().referredByUid == existing().referredByUid &&
+            incoming().referredByCode == existing().referredByCode &&
+            incoming().status == existing().status &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'notificationsEnabled', 'updatedAt'])
+          ) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 2. Public Non-PII Profiles (Leaderboard)
+    match /profiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if existing().status == 'active' || isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().totalEligibleEarningsCents == 0 &&
+        incoming().weeklyEarningsCents == 0 &&
+        incoming().monthlyEarningsCents == 0 &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (hasServerProof(userId) || (isVerifiedUser() && userId == request.auth.uid));
+      allow update: if isValidId(userId) &&
+        isValidProfile(incoming()) && (
+          (
+            hasServerProof(userId) &&
+            incoming().uid == existing().uid &&
+            incoming().username == existing().username &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time
+          ) ||
+          // Action 1: Owner updates display profile
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            existing().status == 'active' &&
+            incoming().uid == existing().uid &&
+            incoming().username == existing().username &&
+            incoming().referralCode == existing().referralCode &&
+            incoming().status == existing().status &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'updatedAt'])
+          ) ||
+          // Action 2: Owner syncs leaderboard earnings atomically with wallet earnings
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            existing().status == 'active' &&
+            incoming().uid == existing().uid &&
+            incoming().username == existing().username &&
+            incoming().referralCode == existing().referralCode &&
+            incoming().status == existing().status &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().totalEligibleEarningsCents == getAfter(/databases/$(database)/documents/wallets/$(userId)).data.totalEarningsCents &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'totalEligibleEarningsCents', 'weeklyEarningsCents', 'monthlyEarningsCents',
+              'weekKey', 'monthKey', 'updatedAt'
+            ])
+          ) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 3. Unique Username Registry (Non-PII uniqueness check; list strictly forbidden)
+    match /usernames/{usernameLower} {
+      allow get: if isValidId(usernameLower);
+      allow list: if false;
+      allow create: if isValidId(usernameLower) &&
+        isValidUsernameRegistry(incoming()) &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // 4. Unique Referral Code Registry (Non-PII code resolution; list strictly forbidden)
+    match /referral_codes/{code} {
+      allow get: if isValidId(code);
+      allow list: if false;
+      allow create: if isValidId(code) &&
+        isValidReferralCodeRegistry(incoming()) &&
+        incoming().code == code &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // 5. Financial Wallets (Atomic Proof Verified & 20-Call Transaction Optimized)
+    match /wallets/{userId} {
+      allow get: if isValidId(userId) && (
+        isCapabilityUid(userId) ||
+        (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidWallet(incoming()) &&
+        incoming().uid == userId &&
+        incoming().availableBalanceCents == 0 &&
+        incoming().totalEarningsCents == 0 &&
+        incoming().pendingEarningsCents == 0 &&
+        incoming().totalWithdrawnCents == 0 &&
+        incoming().adEarningsCents == 0 &&
+        incoming().referralEarningsCents == 0 &&
+        incoming().dailyAdsWatched == 0 &&
+        incoming().bonusAdSlots == 0 &&
+        incoming().totalInvited == 0 &&
+        incoming().successfulReferrals == 0 &&
+        incoming().currentStreak == 0 &&
+        incoming().lastDailyClaimDateKey == '' &&
+        incoming().lastAdRecordId == '' &&
+        incoming().lastCreditedReferralUid == '' &&
+        incoming().lastWithdrawalId == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (hasServerProof(userId) || (isVerifiedUser() && userId == request.auth.uid));
+      allow update: if isValidId(userId) &&
+        isValidWallet(incoming()) && (
+          (
+            hasServerProof(userId) &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time
+          ) ||
+          // Action 1: Verified Watch Ad Reward (requires newly created watch_ad_records doc in same transaction)
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().lastAdRecordId.size() >= 1 &&
+            incoming().lastAdRecordId != existing().lastAdRecordId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableBalanceCents', 'totalEarningsCents', 'adEarningsCents',
+              'dailyAdsWatched', 'dailyAdsDateKey', 'bonusAdSlots', 'lastAdRecordId', 'updatedAt'
+            ]) &&
+            isActiveAccount(userId) &&
+            !exists(/databases/$(database)/documents/watch_ad_records/$(incoming().lastAdRecordId)) &&
+            getAfter(/databases/$(database)/documents/watch_ad_records/$(incoming().lastAdRecordId)).data.uid == userId &&
+            incoming().availableBalanceCents - existing().availableBalanceCents ==
+              getAfter(/databases/$(database)/documents/watch_ad_records/$(incoming().lastAdRecordId)).data.rewardCents &&
+            incoming().totalEarningsCents - existing().totalEarningsCents == incoming().availableBalanceCents - existing().availableBalanceCents &&
+            incoming().adEarningsCents - existing().adEarningsCents == incoming().availableBalanceCents - existing().availableBalanceCents
+          ) ||
+          // Action 2: Daily Bonus Streak Claim (requires newly created server-date-verified daily_bonus_records doc)
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().lastDailyClaimDateKey != existing().lastDailyClaimDateKey &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableBalanceCents', 'totalEarningsCents', 'currentStreak',
+              'lastDailyClaimDateKey', 'updatedAt'
+            ]) &&
+            isActiveAccount(userId) &&
+            !exists(/databases/$(database)/documents/daily_bonus_records/$(userId + '_' + incoming().lastDailyClaimDateKey)) &&
+            incoming().availableBalanceCents - existing().availableBalanceCents ==
+              getAfter(/databases/$(database)/documents/daily_bonus_records/$(userId + '_' + incoming().lastDailyClaimDateKey)).data.rewardCents &&
+            incoming().totalEarningsCents - existing().totalEarningsCents == incoming().availableBalanceCents - existing().availableBalanceCents
+          ) ||
+          // Action 3: Inviter Claiming Verified Referral (requires atomic false -> true transition on referral_records)
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().lastCreditedReferralUid.size() >= 1 &&
+            incoming().lastCreditedReferralUid != existing().lastCreditedReferralUid &&
+            incoming().bonusAdSlots == existing().bonusAdSlots +
+              get(/databases/$(database)/documents/referral_records/$(incoming().lastCreditedReferralUid)).data.bonusAdsGranted &&
+            incoming().totalInvited == existing().totalInvited + 1 &&
+            incoming().successfulReferrals == existing().successfulReferrals + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableBalanceCents', 'totalEarningsCents', 'referralEarningsCents',
+              'bonusAdSlots', 'totalInvited', 'successfulReferrals',
+              'lastCreditedReferralUid', 'updatedAt'
+            ]) &&
+            isActiveAccount(userId) &&
+            get(/databases/$(database)/documents/referral_records/$(incoming().lastCreditedReferralUid)).data.inviterUid == userId &&
+            get(/databases/$(database)/documents/referral_records/$(incoming().lastCreditedReferralUid)).data.status == 'verified' &&
+            get(/databases/$(database)/documents/referral_records/$(incoming().lastCreditedReferralUid)).data.creditedToWallet == false &&
+            getAfter(/databases/$(database)/documents/referral_records/$(incoming().lastCreditedReferralUid)).data.creditedToWallet == true &&
+            incoming().availableBalanceCents - existing().availableBalanceCents ==
+              get(/databases/$(database)/documents/referral_records/$(incoming().lastCreditedReferralUid)).data.cashRewardCents &&
+            incoming().totalEarningsCents - existing().totalEarningsCents == incoming().availableBalanceCents - existing().availableBalanceCents &&
+            incoming().referralEarningsCents - existing().referralEarningsCents == incoming().availableBalanceCents - existing().availableBalanceCents
+          ) ||
+          // Action 4: Task Pending Earnings Tracker Update (does not alter availableBalanceCents or totalEarningsCents)
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().availableBalanceCents == existing().availableBalanceCents &&
+            incoming().totalEarningsCents == existing().totalEarningsCents &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['pendingEarningsCents', 'updatedAt']) &&
+            isActiveAccount(userId)
+          ) ||
+          // Action 5: Withdrawal Request Balance Deduction (requires newly created server-verified withdrawal_requests doc)
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().lastWithdrawalId.size() >= 1 &&
+            incoming().lastWithdrawalId != existing().lastWithdrawalId &&
+            (existing().availableBalanceCents - incoming().availableBalanceCents) in [20000, 50000, 100000] &&
+            incoming().totalEarningsCents == existing().totalEarningsCents &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['availableBalanceCents', 'lastWithdrawalId', 'updatedAt']) &&
+            isActiveAccount(userId) &&
+            !exists(/databases/$(database)/documents/withdrawal_requests/$(incoming().lastWithdrawalId)) &&
+            existing().availableBalanceCents - incoming().availableBalanceCents ==
+              getAfter(/databases/$(database)/documents/withdrawal_requests/$(incoming().lastWithdrawalId)).data.amountCents
+          ) ||
+          // Action 6: Verified Daily Spin Cash Reward ($1.00 on first-ever spin, or $0.01 / $0.02 on regular spins, bound to wheel_spins & server receipt)
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().availableBalanceCents - existing().availableBalanceCents in [1, 2, 100] &&
+            incoming().totalEarningsCents - existing().totalEarningsCents == incoming().availableBalanceCents - existing().availableBalanceCents &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableBalanceCents', 'totalEarningsCents', 'updatedAt'
+            ]) &&
+            isActiveAccount(userId) &&
+            getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId.size() >= 4 &&
+            !exists(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)) &&
+            getAfter(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)).data.uid == userId &&
+            getAfter(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)).data.rewardType == 'cash' &&
+            incoming().availableBalanceCents - existing().availableBalanceCents ==
+              getAfter(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)).data.rewardCents
+          ) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 6. Watch Ads Token & 1,000-Slot Account State (Frontend Manipulation Blocked)
+    match /ad_accounts/{userId} {
+      allow get: if isValidId(userId) && (
+        isCapabilityUid(userId) ||
+        (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidAdAccount(incoming()) &&
+        incoming().uid == userId &&
+        incoming().totalSlots == 1000 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(userId) ||
+          (
+            isVerifiedUser() &&
+            userId == request.auth.uid &&
+            incoming().totalTokensUsed == 0 &&
+            incoming().completedSlotsCount == 0 &&
+            incoming().lastSessionId == '' &&
+            existsAfter(/databases/$(database)/documents/users/$(userId)) &&
+            (
+              (
+                incoming().availableTokens == 0 &&
+                incoming().totalTokensEarned == 0 &&
+                incoming().freeTokensClaimed == false &&
+                incoming().lastReferralTokenUid == ''
+              ) ||
+              (
+                incoming().availableTokens == 5 &&
+                incoming().totalTokensEarned == 5 &&
+                incoming().freeTokensClaimed == true &&
+                incoming().lastReferralTokenUid == '' &&
+                !exists(/databases/$(database)/documents/free_token_claims/$(userId)) &&
+                existsAfter(/databases/$(database)/documents/free_token_claims/$(userId))
+              ) ||
+              (
+                incoming().availableTokens >= 1 &&
+                incoming().availableTokens <= 3 &&
+                incoming().availableTokens == get(/databases/$(database)/documents/referral_records/$(incoming().lastReferralTokenUid)).data.bonusAdsGranted &&
+                incoming().totalTokensEarned == incoming().availableTokens &&
+                incoming().freeTokensClaimed == false &&
+                incoming().lastReferralTokenUid.size() >= 1 &&
+                get(/databases/$(database)/documents/referral_records/$(incoming().lastReferralTokenUid)).data.inviterUid == userId &&
+                get(/databases/$(database)/documents/referral_records/$(incoming().lastReferralTokenUid)).data.creditedToWallet == false &&
+                getAfter(/databases/$(database)/documents/referral_records/$(incoming().lastReferralTokenUid)).data.creditedToWallet == true
+              ) ||
+              (
+                incoming().availableTokens == 5 &&
+                incoming().totalTokensEarned == 5 &&
+                incoming().freeTokensClaimed == false &&
+                incoming().lastReferralTokenUid == '' &&
+                getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId.size() >= 4 &&
+                !exists(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)) &&
+                getAfter(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)).data.rewardType == 'tokens' &&
+                getAfter(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)).data.rewardTokens == 5
+              )
+            )
+          )
+        );
+      allow update: if isValidId(userId) &&
+        isValidAdAccount(incoming()) && (
+          (
+            hasServerProof(userId) &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time
+          ) ||
+          // Action 1: One-Time Manual Claim of 5 FREE Welcome Bonus Watch Ads Tokens
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            existing().freeTokensClaimed == false &&
+            incoming().freeTokensClaimed == true &&
+            incoming().availableTokens == existing().availableTokens + 5 &&
+            incoming().totalTokensEarned == existing().totalTokensEarned + 5 &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableTokens', 'totalTokensEarned', 'freeTokensClaimed', 'updatedAt'
+            ]) &&
+            isActiveAccount(userId) &&
+            !exists(/databases/$(database)/documents/free_token_claims/$(userId)) &&
+            existsAfter(/databases/$(database)/documents/free_token_claims/$(userId))
+          ) ||
+          // Action 2: Credit +1 to +3 Watch Ads Tokens from Verified Referral Link Signup
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            incoming().lastReferralTokenUid.size() >= 1 &&
+            incoming().lastReferralTokenUid != existing().lastReferralTokenUid &&
+            incoming().availableTokens == existing().availableTokens +
+              get(/databases/$(database)/documents/referral_records/$(incoming().lastReferralTokenUid)).data.bonusAdsGranted &&
+            incoming().totalTokensEarned == existing().totalTokensEarned +
+              get(/databases/$(database)/documents/referral_records/$(incoming().lastReferralTokenUid)).data.bonusAdsGranted &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableTokens', 'totalTokensEarned', 'lastReferralTokenUid', 'updatedAt'
+            ]) &&
+            isActiveAccount(userId) &&
+            get(/databases/$(database)/documents/referral_records/$(incoming().lastReferralTokenUid)).data.inviterUid == userId &&
+            get(/databases/$(database)/documents/referral_records/$(incoming().lastReferralTokenUid)).data.status == 'verified' &&
+            get(/databases/$(database)/documents/referral_records/$(incoming().lastReferralTokenUid)).data.creditedToWallet == false &&
+            getAfter(/databases/$(database)/documents/referral_records/$(incoming().lastReferralTokenUid)).data.creditedToWallet == true
+          ) ||
+          // Action 3: Deduct 1 Token & Mark 1 Slot Completed on Verified Ad Session Completion
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            existing().availableTokens >= 1 &&
+            existing().completedSlotsCount < 1000 &&
+            incoming().availableTokens == existing().availableTokens - 1 &&
+            incoming().totalTokensUsed == existing().totalTokensUsed + 1 &&
+            incoming().completedSlotsCount == existing().completedSlotsCount + 1 &&
+            incoming().lastSessionId.size() >= 8 &&
+            incoming().lastSessionId != existing().lastSessionId &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableTokens', 'totalTokensUsed', 'completedSlotsCount', 'lastSessionId', 'updatedAt'
+            ]) &&
+            isActiveAccount(userId) &&
+            existsAfter(/databases/$(database)/documents/ad_verifications/$(incoming().lastSessionId)) &&
+            getAfter(/databases/$(database)/documents/ad_sessions/$(incoming().lastSessionId)).data.status == 'completed' &&
+            getAfter(/databases/$(database)/documents/ad_sessions/$(incoming().lastSessionId)).data.uid == userId
+          ) ||
+          // Action 4: Credit +5 Watch Ads Tokens from Server-Verified Daily Spin Gift
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            incoming().availableTokens == existing().availableTokens + 5 &&
+            incoming().totalTokensEarned == existing().totalTokensEarned + 5 &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableTokens', 'totalTokensEarned', 'updatedAt'
+            ]) &&
+            isActiveAccount(userId) &&
+            getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId.size() >= 4 &&
+            !exists(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)) &&
+            getAfter(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)).data.uid == userId &&
+            getAfter(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)).data.rewardType == 'tokens' &&
+            getAfter(/databases/$(database)/documents/wheel_spins/$(getAfter(/databases/$(database)/documents/spin_accounts/$(userId)).data.lastSpinId)).data.rewardTokens == 5
+          ) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 7. Immutable One-Time Free Token Claim Receipt (Keyed by userId)
+    match /free_token_claims/{userId} {
+      allow get: if isValidId(userId) && (
+        isCapabilityUid(userId) ||
+        (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidFreeTokenClaim(incoming()) &&
+        incoming().uid == userId &&
+        incoming().tokensGranted == 5 &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(userId) ||
+          (
+            isVerifiedUser() &&
+            userId == request.auth.uid &&
+            isActiveAccount(userId) &&
+            getAfter(/databases/$(database)/documents/ad_accounts/$(userId)).data.freeTokensClaimed == true
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // 8. Watch Ad Sessions (Tracks Slot #, Randomly Selected URL, and Postback Status)
+    match /ad_sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && (
+        sessionId.matches('^ads_[0-9a-f]{24,32}$') ||
+        (isSignedIn() && (
+          (resource != null && existing().uid == request.auth.uid) || isAdmin()
+        ))
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(sessionId) &&
+        isValidAdSession(incoming()) &&
+        incoming().sessionId == sessionId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            incoming().status == 'started' &&
+            incoming().postbackVerified == false &&
+            incoming().rewardCents == 0 &&
+            isActiveAccount(request.auth.uid) &&
+            get(/databases/$(database)/documents/ad_accounts/$(request.auth.uid)).data.availableTokens >= 1 &&
+            !exists(/databases/$(database)/documents/ad_slot_completions/$(request.auth.uid + '_slot_' + string(incoming().slotNumber)))
+          )
+        );
+      allow update: if isValidId(sessionId) &&
+        isValidAdSession(incoming()) && (
+          (
+            hasServerProof(existing().uid) &&
+            incoming().uid == existing().uid &&
+            incoming().sessionId == existing().sessionId &&
+            incoming().updatedAt == request.time
+          ) ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == existing().uid &&
+            existing().status in ['started', 'opened', 'awaiting_postback'] &&
+            incoming().status in ['opened', 'awaiting_postback'] &&
+            incoming().postbackVerified == false &&
+            incoming().rewardCents == 0 &&
+            incoming().uid == existing().uid &&
+            incoming().sessionId == existing().sessionId &&
+            incoming().slotNumber == existing().slotNumber &&
+            incoming().selectedAdUrl == existing().selectedAdUrl &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == existing().uid &&
+            existing().status in ['started', 'opened', 'awaiting_postback'] &&
+            incoming().status == 'completed' &&
+            incoming().postbackVerified == true &&
+            incoming().rewardCents >= 1 &&
+            incoming().rewardCents <= 200 &&
+            incoming().uid == existing().uid &&
+            incoming().sessionId == existing().sessionId &&
+            incoming().slotNumber == existing().slotNumber &&
+            incoming().selectedAdUrl == existing().selectedAdUrl &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'postbackVerified', 'rewardCents', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/ad_verifications/$(sessionId)).data.rewardCents == incoming().rewardCents &&
+            existsAfter(/databases/$(database)/documents/ad_slot_completions/$(request.auth.uid + '_slot_' + string(existing().slotNumber)))
+          ) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 9. Immutable Per-Slot Completion Records (Keyed by uid_slot_slotNumber for Slots #1..#1000)
+    match /ad_slot_completions/{slotDocId} {
+      allow get: if isValidId(slotDocId) && (
+        slotDocId.matches('^vauls_[0-9a-f]{36}_slot_[0-9]+$') ||
+        (isSignedIn() && (slotDocId.matches('^' + request.auth.uid + '_slot_[0-9]+$') || isAdmin()))
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(slotDocId) &&
+        isValidAdSlotCompletion(incoming()) &&
+        incoming().slotDocId == slotDocId &&
+        slotDocId == (incoming().uid + '_slot_' + string(incoming().slotNumber)) &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            isActiveAccount(request.auth.uid) &&
+            getAfter(/databases/$(database)/documents/ad_verifications/$(incoming().sessionId)).data.rewardCents == incoming().rewardCents
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // 10. Non-Readable Server Verification Receipts (Blocks DevTools Client Spoofing)
+    match /ad_verifications/{sessionId} {
+      allow read: if false;
+      allow create: if isValidId(sessionId) &&
+        isValidAdVerification(incoming()) &&
+        incoming().sessionId == sessionId &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            (
+              isValidServerVerifierKey(incoming().secretToken) ||
+              (
+                exists(/databases/$(database)/documents/internal_config/ad_verifier) &&
+                incoming().secretToken == get(/databases/$(database)/documents/internal_config/ad_verifier).data.secretToken
+              )
+            )
+          )
+        );
+      allow update: if isValidId(sessionId) &&
+        isValidAdVerification(incoming()) &&
+        incoming().sessionId == existing().sessionId &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == request.time &&
+        hasServerProof(existing().uid);
+      allow delete: if false;
+    }
+
+    // 11. Non-Readable Internal Server Verifier Key
+    match /internal_config/{configId} {
+      allow read: if false;
+      allow create: if isBootstrappedAdmin() &&
+        configId == 'ad_verifier' &&
+        isValidInternalVerifier(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isBootstrappedAdmin() &&
+        configId == 'ad_verifier' &&
+        isValidInternalVerifier(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['secretToken', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 12. Reusable Private Personal Information & Payout Profile (Strictly Owner/Admin Isolated)
+    match /payout_profiles/{userId} {
+      allow get: if isValidId(userId) && (
+        isCapabilityUid(userId) ||
+        (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidPayoutProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().updatedAt == request.time &&
+        (hasServerProof(userId) || (isVerifiedUser() && userId == request.auth.uid && isActiveAccount(userId)));
+      allow update: if isValidId(userId) &&
+        isValidPayoutProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(userId) ||
+          (
+            isVerifiedUser() &&
+            userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullLegalName', 'dateOfBirth', 'countryOfResidence', 'completeAddress',
+              'houseNumber', 'street', 'barangayDistrict', 'cityMunicipality', 'provinceState',
+              'postalCode', 'phoneNumber', 'gcashNumber', 'paymayaNumber', 'paypalEmail', 'wiseEmail', 'wiseCurrency',
+              'wiseRecipientType', 'wiseAccountReference', 'payoneerEmail', 'bankName',
+              'bankAccountNumber', 'bankAccountType', 'bankCountry', 'bankCurrency',
+              'swiftBic', 'iban', 'routingNumber', 'bankBranchName', 'bankAddress', 'updatedAt'
+            ]) &&
+            isActiveAccount(userId)
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 13. Restricted Sensitive Payout Details Snapshot (Strictly Owner/Admin Isolated, Immutable)
+    match /withdrawal_payout_details/{withdrawalId} {
+      allow get: if isSignedIn() && isValidId(withdrawalId) && (
+        (resource != null && existing().uid == request.auth.uid) || isAdmin()
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(withdrawalId) &&
+        isValidWithdrawalPayoutDetails(incoming()) &&
+        incoming().withdrawalId == withdrawalId &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            isActiveAccount(request.auth.uid) &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.uid == request.auth.uid &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.method == incoming().method &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.amountCents == incoming().amountCents &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.feeCents == incoming().feeCents &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.netAmountCents == incoming().netAmountCents &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.maskedDestination == incoming().maskedDestination &&
+            existsAfter(/databases/$(database)/documents/withdrawal_requests/$(withdrawalId))
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // 14. Server-Only Non-Readable Withdrawal Validation Receipts
+    match /withdrawal_verifications/{withdrawalId} {
+      allow read: if false;
+      allow create: if isValidId(withdrawalId) &&
+        isValidWithdrawalVerification(incoming()) &&
+        incoming().withdrawalId == withdrawalId &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (isVerifiedUser() && incoming().uid == request.auth.uid && isActiveAccount(request.auth.uid))
+        );
+      allow update, delete: if false;
+    }
+
+    // 15. Administrator Withdrawal Fee & Processing Time Settings
+    match /withdrawal_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create: if isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'global' &&
+        isValidWithdrawalSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'global' &&
+        isValidWithdrawalSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'processingFeeCents', 'estimatedProcessingTime',
+          'gcashEnabled', 'paymayaEnabled',
+          'paypalEnabled', 'wiseEnabled', 'payoneerEnabled', 'bankTransferEnabled',
+          'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 16. Daily Spin & Onboarding Popup Account State
+    match /spin_accounts/{userId} {
+      allow get: if isValidId(userId) && (
+        isCapabilityUid(userId) ||
+        (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidSpinAccount(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(userId) ||
+          (
+            isVerifiedUser() &&
+            userId == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/users/$(userId)) &&
+            (
+              (
+                incoming().welcomeSpinClaimed == false &&
+                incoming().lastDailySpinDateKey == '' &&
+                incoming().totalSpinsCount == 0 &&
+                incoming().totalSpinCashCents == 0 &&
+                incoming().totalSpinTokensEarned == 0 &&
+                incoming().lastSpinId == ''
+              ) ||
+              (
+                incoming().welcomeSpinClaimed == true &&
+                incoming().lastDailySpinDateKey.size() >= 6 &&
+                incoming().totalSpinsCount == 1 &&
+                incoming().lastSpinId == ('daily_' + userId + '_' + incoming().lastDailySpinDateKey) &&
+                !exists(/databases/$(database)/documents/wheel_spins/$(incoming().lastSpinId)) &&
+                getAfter(/databases/$(database)/documents/wheel_spins/$(incoming().lastSpinId)).data.dateKey == incoming().lastDailySpinDateKey &&
+                incoming().totalSpinCashCents == getAfter(/databases/$(database)/documents/wheel_spins/$(incoming().lastSpinId)).data.rewardCents &&
+                incoming().totalSpinTokensEarned == getAfter(/databases/$(database)/documents/wheel_spins/$(incoming().lastSpinId)).data.rewardTokens
+              )
+            )
+          )
+        );
+      allow update: if isValidId(userId) &&
+        isValidSpinAccount(incoming()) && (
+          (
+            hasServerProof(userId) &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time
+          ) ||
+          // Action 1: Dismiss / mark Telegram announcement popup as seen (zero reward change)
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            incoming().uid == existing().uid &&
+            incoming().welcomeSpinClaimed == existing().welcomeSpinClaimed &&
+            incoming().lastDailySpinDateKey == existing().lastDailySpinDateKey &&
+            incoming().totalSpinsCount == existing().totalSpinsCount &&
+            incoming().totalSpinCashCents == existing().totalSpinCashCents &&
+            incoming().totalSpinTokensEarned == existing().totalSpinTokensEarned &&
+            incoming().lastSpinId == existing().lastSpinId &&
+            incoming().telegramPopupSeen == true &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['telegramPopupSeen', 'updatedAt'])
+          ) ||
+          // Action 2: Claim Daily Spin (1 per UTC day; $1.00 allowed ONLY when totalSpinsCount == 0 && welcomeSpinClaimed == false)
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            existing().lastDailySpinDateKey != incoming().lastDailySpinDateKey &&
+            incoming().lastDailySpinDateKey.size() >= 6 &&
+            incoming().welcomeSpinClaimed == true &&
+            incoming().lastSpinId == ('daily_' + userId + '_' + incoming().lastDailySpinDateKey) &&
+            incoming().totalSpinsCount == existing().totalSpinsCount + 1 &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'welcomeSpinClaimed', 'lastDailySpinDateKey', 'totalSpinsCount',
+              'totalSpinCashCents', 'totalSpinTokensEarned', 'lastSpinId', 'updatedAt'
+            ]) &&
+            isActiveAccount(userId) &&
+            !exists(/databases/$(database)/documents/wheel_spins/$(incoming().lastSpinId)) &&
+            getAfter(/databases/$(database)/documents/wheel_spins/$(incoming().lastSpinId)).data.spinType == 'daily' &&
+            getAfter(/databases/$(database)/documents/wheel_spins/$(incoming().lastSpinId)).data.dateKey == incoming().lastDailySpinDateKey &&
+            (
+              getAfter(/databases/$(database)/documents/wheel_spins/$(incoming().lastSpinId)).data.rewardCents != 100 ||
+              (
+                existing().totalSpinsCount == 0 &&
+                existing().welcomeSpinClaimed == false &&
+                existing().lastDailySpinDateKey == ''
+              )
+            ) &&
+            incoming().totalSpinCashCents == existing().totalSpinCashCents + getAfter(/databases/$(database)/documents/wheel_spins/$(incoming().lastSpinId)).data.rewardCents &&
+            incoming().totalSpinTokensEarned == existing().totalSpinTokensEarned + getAfter(/databases/$(database)/documents/wheel_spins/$(incoming().lastSpinId)).data.rewardTokens
+          ) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 17. Immutable Wheel Spin Records (Bound strictly to Pre-Spin Server Verification Receipt)
+    match /wheel_spins/{spinId} {
+      allow get: if isValidId(spinId) && (
+        spinId.matches('^(welcome|daily|bonus|spin)_vauls_[0-9a-f]{36}_.*$') ||
+        (isSignedIn() && (
+          (resource != null && existing().uid == request.auth.uid) ||
+          spinId == ('welcome_' + request.auth.uid) ||
+          spinId.matches('^(welcome|daily|bonus|spin)_' + request.auth.uid + '_.*$') ||
+          isAdmin()
+        ))
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(spinId) &&
+        isValidWheelSpinRecord(incoming()) &&
+        incoming().spinId == spinId &&
+        (
+          spinId == ('daily_' + incoming().uid + '_' + incoming().dateKey) ||
+          (hasServerProof(incoming().uid) && spinId.matches('^(welcome|bonus|spin)_' + incoming().uid + '_[a-zA-Z0-9_\\-]+$'))
+        ) &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            isActiveAccount(request.auth.uid) &&
+            get(/databases/$(database)/documents/spin_verifications/$(spinId)).data.uid == request.auth.uid &&
+            get(/databases/$(database)/documents/spin_verifications/$(spinId)).data.spinType == incoming().spinType &&
+            get(/databases/$(database)/documents/spin_verifications/$(spinId)).data.segmentIndex == incoming().segmentIndex &&
+            get(/databases/$(database)/documents/spin_verifications/$(spinId)).data.rewardType == incoming().rewardType &&
+            get(/databases/$(database)/documents/spin_verifications/$(spinId)).data.rewardCents == incoming().rewardCents &&
+            get(/databases/$(database)/documents/spin_verifications/$(spinId)).data.rewardTokens == incoming().rewardTokens &&
+            get(/databases/$(database)/documents/spin_verifications/$(spinId)).data.dateKey == incoming().dateKey &&
+            getAfter(/databases/$(database)/documents/spin_accounts/$(request.auth.uid)).data.lastSpinId == spinId
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // 18. Non-Readable Pre-Spin Server Outcome Receipts (Locked Before Wheel Spins; Recoverable if Interrupted Before Claim)
+    match /spin_verifications/{spinId} {
+      allow read: if false;
+      allow create: if isValidId(spinId) &&
+        isValidSpinVerification(incoming()) &&
+        incoming().spinId == spinId &&
+        (
+          spinId == ('daily_' + incoming().uid + '_' + incoming().dateKey) ||
+          (hasServerProof(incoming().uid) && spinId.matches('^(welcome|bonus|spin)_' + incoming().uid + '_[a-zA-Z0-9_\\-]+$'))
+        ) &&
+        incoming().createdAt == request.time &&
+        !exists(/databases/$(database)/documents/wheel_spins/$(spinId)) &&
+        (incoming().rewardCents != 100 || isEligibleForFirstDollarSpin(incoming().uid)) &&
+        (
+          hasServerProof(incoming().uid) ||
+          (isVerifiedUser() && incoming().uid == request.auth.uid && isActiveAccount(request.auth.uid))
+        );
+      allow update: if isValidId(spinId) &&
+        isValidSpinVerification(incoming()) &&
+        incoming().spinId == spinId &&
+        incoming().uid == existing().uid &&
+        incoming().spinId == existing().spinId &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().createdAt == request.time &&
+        !exists(/databases/$(database)/documents/wheel_spins/$(spinId)) &&
+        (incoming().rewardCents != 100 || isEligibleForFirstDollarSpin(incoming().uid)) &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'segmentIndex', 'segmentLabel', 'rewardType', 'rewardCents',
+              'rewardTokens', 'verifierKey', 'createdAt'
+            ]) &&
+            isActiveAccount(request.auth.uid)
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 19. Immutable Transaction Ledger
+    match /transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && (
+        (resource != null && existing().uid == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(txId) &&
+        isValidTransaction(incoming()) &&
+        incoming().txId == txId &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            (
+              (incoming().uid == request.auth.uid && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))) ||
+              isAdmin()
+            )
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // 20. Watch Ad Records (Bound to Server Verification Receipt or GAM Ad Unit)
+    match /watch_ad_records/{recordId} {
+      allow get: if isSignedIn() && isValidId(recordId) && (
+        (resource != null && existing().uid == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(recordId) &&
+        isValidWatchAdRecord(incoming()) &&
+        incoming().recordId == recordId &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            isActiveAccount(request.auth.uid) &&
+            (
+              (
+                isApprovedAuctionrUrl(incoming().adUnitPath) &&
+                getAfter(/databases/$(database)/documents/ad_verifications/$(incoming().sessionNonce)).data.rewardCents == incoming().rewardCents
+              ) ||
+              (
+                incoming().adUnitPath.matches('^/[0-9]+/[a-zA-Z0-9_\\-/]+$') &&
+                get(/databases/$(database)/documents/admin_settings/global).data.gamRewardedAdUnitPath.size() >= 4 &&
+                incoming().adUnitPath == get(/databases/$(database)/documents/admin_settings/global).data.gamRewardedAdUnitPath
+              )
+            )
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // 21. Daily Bonus Records (Bound strictly to request.time UTC year/month/day)
+    match /daily_bonus_records/{claimId} {
+      allow get: if isValidId(claimId) && (
+        claimId.matches('^vauls_[0-9a-f]{36}_.*$') ||
+        (isSignedIn() && (claimId.matches('^' + request.auth.uid + '_.*$') || isAdmin()))
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(claimId) &&
+        isValidDailyBonusRecord(incoming()) &&
+        incoming().claimId == claimId &&
+        incoming().claimYear == request.time.year() &&
+        incoming().claimMonth == request.time.month() &&
+        incoming().claimDay == request.time.day() &&
+        incoming().dateKey == (string(request.time.year()) + '-' + string(request.time.month()) + '-' + string(request.time.day())) &&
+        claimId == (incoming().uid + '_' + incoming().dateKey) &&
+        incoming().createdAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (isVerifiedUser() && incoming().uid == request.auth.uid && isActiveAccount(request.auth.uid))
+        );
+      allow update, delete: if false;
+    }
+
+    // 22. Referral Records (keyed by referredUid to prevent duplicates)
+    match /referral_records/{referredUid} {
+      allow get: if isSignedIn() && isValidId(referredUid) && (
+        request.auth.uid == referredUid ||
+        (resource != null && existing().inviterUid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().inviterUid == request.auth.uid ||
+        existing().referredUid == request.auth.uid ||
+        isBootstrappedAdmin()
+      );
+      allow create: if isValidId(referredUid) &&
+        isValidReferralRecord(incoming()) &&
+        incoming().referredUid == referredUid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(referredUid) ||
+          (
+            isVerifiedUser() &&
+            referredUid == request.auth.uid &&
+            incoming().creditedToWallet == false &&
+            exists(/databases/$(database)/documents/users/$(incoming().inviterUid))
+          )
+        );
+      allow update: if isValidId(referredUid) &&
+        isValidReferralRecord(incoming()) && (
+          (
+            hasServerProof(existing().inviterUid) &&
+            incoming().referredUid == existing().referredUid &&
+            incoming().inviterUid == existing().inviterUid &&
+            incoming().updatedAt == request.time
+          ) ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == existing().inviterUid &&
+            existing().status == 'verified' &&
+            existing().creditedToWallet == false &&
+            incoming().creditedToWallet == true &&
+            incoming().referredUid == existing().referredUid &&
+            incoming().inviterUid == existing().inviterUid &&
+            incoming().cashRewardCents == existing().cashRewardCents &&
+            incoming().bonusAdsGranted == existing().bonusAdsGranted &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['creditedToWallet', 'updatedAt'])
+          ) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 23. Tasks
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && (
+        (resource != null && existing().isActive == true) ||
+        (isSignedIn() && isAdmin())
+      );
+      allow list: if existing().isActive == true || isBootstrappedAdmin();
+      allow create: if isAdmin() &&
+        isValidId(taskId) &&
+        isValidTask(incoming()) &&
+        incoming().taskId == taskId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(taskId) &&
+        isValidTask(incoming()) &&
+        incoming().taskId == existing().taskId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'instructions', 'category',
+          'targetUrl', 'rewardCents', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(taskId);
+    }
+
+    // 24. Task Submissions (keyed by uid_taskId)
+    match /task_submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (
+        submissionId.matches('^vauls_[0-9a-f]{36}_.*$') ||
+        (isSignedIn() && (submissionId.matches('^' + request.auth.uid + '_.*$') || isAdmin()))
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(submissionId) &&
+        isValidTaskSubmission(incoming()) &&
+        incoming().submissionId == submissionId &&
+        submissionId == (incoming().uid + '_' + incoming().taskId) &&
+        incoming().status in ['in_progress', 'pending'] &&
+        incoming().rejectionReason == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            isActiveAccount(request.auth.uid) &&
+            get(/databases/$(database)/documents/tasks/$(incoming().taskId)).data.isActive == true &&
+            incoming().rewardCents == get(/databases/$(database)/documents/tasks/$(incoming().taskId)).data.rewardCents
+          )
+        );
+      allow update: if isValidId(submissionId) &&
+        isValidTaskSubmission(incoming()) && (
+          (
+            hasServerProof(existing().uid) &&
+            existing().status in ['in_progress', 'rejected'] &&
+            incoming().status == 'pending' &&
+            incoming().uid == existing().uid &&
+            incoming().taskId == existing().taskId &&
+            incoming().rewardCents == existing().rewardCents &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time
+          ) ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == existing().uid &&
+            existing().status in ['in_progress', 'rejected'] &&
+            incoming().status == 'pending' &&
+            incoming().uid == existing().uid &&
+            incoming().taskId == existing().taskId &&
+            incoming().rewardCents == existing().rewardCents &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'proofText', 'proofImageDataUrl', 'rejectionReason', 'updatedAt'
+            ]) &&
+            isActiveAccount(request.auth.uid)
+          ) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 25. Withdrawal Requests (Requires Server Validation Receipt + Isolated Payout Details)
+    match /withdrawal_requests/{withdrawalId} {
+      allow get: if isSignedIn() && isValidId(withdrawalId) && (
+        (resource != null && existing().uid == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(withdrawalId) &&
+        isValidWithdrawalRequest(incoming()) &&
+        incoming().withdrawalId == withdrawalId &&
+        incoming().method in ['GCash', 'PayMaya'] &&
+        incoming().amountCents >= 50000 && incoming().amountCents <= 100000000 &&
+        ('feeCents' in incoming()) &&
+        ('netAmountCents' in incoming()) &&
+        ('processingTimeLabel' in incoming()) &&
+        incoming().status in ['pending', 'processing'] &&
+        incoming().adminNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            incoming().uid == request.auth.uid &&
+            isActiveAccount(request.auth.uid) &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.uid == request.auth.uid &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.amountCents == incoming().amountCents &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.feeCents == incoming().feeCents &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.netAmountCents == incoming().netAmountCents &&
+            get(/databases/$(database)/documents/withdrawal_verifications/$(withdrawalId)).data.maskedDestination == incoming().accountNumber &&
+            existsAfter(/databases/$(database)/documents/withdrawal_payout_details/$(withdrawalId)) &&
+            get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.availableBalanceCents -
+              getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.availableBalanceCents ==
+              incoming().amountCents
+          )
+        );
+      allow update: if isAdmin() &&
+        isValidId(withdrawalId) &&
+        isValidWithdrawalRequest(incoming()) &&
+        !(existing().status in ['paid', 'rejected']) &&
+        incoming().withdrawalId == existing().withdrawalId &&
+        incoming().uid == existing().uid &&
+        incoming().amountCents == existing().amountCents &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 26. Notifications
+    match /notifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && (
+        (resource != null && existing().uid == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(notifId) &&
+        isValidNotification(incoming()) &&
+        incoming().notifId == notifId &&
+        incoming().isRead == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(incoming().uid) ||
+          (
+            isVerifiedUser() &&
+            existsAfter(/databases/$(database)/documents/users/$(incoming().uid)) &&
+            (
+              incoming().uid == request.auth.uid ||
+              (
+                incoming().type == 'referral' &&
+                getAfter(/databases/$(database)/documents/referral_records/$(request.auth.uid)).data.inviterUid == incoming().uid
+              ) ||
+              isAdmin()
+            )
+          )
+        );
+      allow update: if isValidId(notifId) &&
+        isValidNotification(incoming()) && (
+          (
+            hasServerProof(existing().uid) &&
+            incoming().uid == existing().uid &&
+            incoming().notifId == existing().notifId &&
+            incoming().updatedAt == request.time
+          ) ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == existing().uid &&
+            incoming().uid == existing().uid &&
+            incoming().notifId == existing().notifId &&
+            incoming().type == existing().type &&
+            incoming().title == existing().title &&
+            incoming().message == existing().message &&
+            incoming().amountCents == existing().amountCents &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+          ) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 27. Admin Settings
+    match /admin_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create: if isAdmin() &&
+        isValidId(settingId) &&
+        isValidAdminSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(settingId) &&
+        isValidAdminSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'dailyAdLimit', 'minAdRewardCents', 'maxAdRewardCents',
+          'minReferralRewardCents', 'maxReferralRewardCents', 'referralBonusAds',
+          'minWithdrawalCents', 'day1Cents', 'day2Cents', 'day3Cents', 'day3Spins',
+          'day4Cents', 'day5Cents', 'day6Cents', 'day7Cents',
+          'gamRewardedAdUnitPath', 'adWatchSeconds',
+          'announcementTitle', 'announcementBody', 'announcementActive',
+          'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 28. Admins Registry
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isBootstrappedAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminRole(incoming()) &&
+        incoming().uid == adminUid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 29. Smartphone Redemption Shop Products (Admin/Server-Managed Catalog)
+    match /shop_products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if existing().enabled == true || isBootstrappedAdmin();
+      allow create: if isValidId(productId) &&
+        isValidShopProduct(incoming()) &&
+        incoming().productId == productId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(incoming().updatedBy) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow update: if isValidId(productId) &&
+        isValidShopProduct(incoming()) &&
+        incoming().productId == existing().productId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(incoming().updatedBy) ||
+          (
+            isVerifiedUser() &&
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'sortOrder', 'brand', 'category', 'name', 'seriesLabel',
+              'priceCents', 'specs', 'imageUrl', 'stock', 'enabled', 'updatedBy', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 30. Smartphone Redemptions (PII Isolated, Server-Authoritative Creation, Terminal Status Lock)
+    match /shop_redemptions/{redemptionId} {
+      allow get: if isSignedIn() && isValidId(redemptionId) && (
+        (resource != null && existing().uid == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(redemptionId) &&
+        isValidShopRedemption(incoming()) &&
+        incoming().redemptionId == redemptionId &&
+        incoming().status == 'pending' &&
+        incoming().refunded == false &&
+        incoming().adminNote == '' &&
+        incoming().trackingNumber == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(incoming().uid);
+      allow update: if isValidId(redemptionId) &&
+        isValidShopRedemption(incoming()) &&
+        !(existing().status in ['delivered', 'rejected', 'cancelled']) &&
+        incoming().redemptionId == existing().redemptionId &&
+        incoming().referenceNumber == existing().referenceNumber &&
+        incoming().uid == existing().uid &&
+        incoming().username == existing().username &&
+        incoming().userEmail == existing().userEmail &&
+        incoming().productId == existing().productId &&
+        incoming().productName == existing().productName &&
+        incoming().productBrand == existing().productBrand &&
+        incoming().productImageUrl == existing().productImageUrl &&
+        incoming().amountCents == existing().amountCents &&
+        incoming().recipientName == existing().recipientName &&
+        incoming().contactPhone == existing().contactPhone &&
+        incoming().shippingAddress == existing().shippingAddress &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminNote', 'trackingNumber', 'refunded', 'updatedAt'
+        ]) &&
+        (
+          hasServerProof(existing().uid) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 31. Exclusive 24-Hour Campaign Lock State (Server-Authoritative)
+    match /campaign_expirations/{userId} {
+      allow get: if isValidId(userId) && (
+        isCapabilityUid(userId) ||
+        (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidCampaignExpiration(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(userId);
+      allow update: if isValidId(userId) &&
+        isValidCampaignExpiration(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(userId);
+      allow delete: if false;
+    }
+
+    // 32. Spin Wheel Balance & Welcome Spins State (Server-Authoritative)
+    match /spin_balances/{userId} {
+      allow get: if isValidId(userId) && (
+        isCapabilityUid(userId) ||
+        (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidSpinBalance(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(userId);
+      allow update: if isValidId(userId) &&
+        isValidSpinBalance(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(userId);
+      allow delete: if false;
+    }
+
+    // 33. Free Cellphone Giveaway Progress State (Server-Authoritative)
+    match /cellphone_points/{userId} {
+      allow get: if isValidId(userId) && (
+        isCapabilityUid(userId) ||
+        (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidCellphonePoints(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(userId);
+      allow update: if isValidId(userId) &&
+        isValidCellphonePoints(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(userId);
+      allow delete: if false;
+    }
+
+    // 34. Immutable Cellphone Giveaway Point Transactions
+    match /point_transactions/{pointTxId} {
+      allow get: if isSignedIn() && isValidId(pointTxId) && (
+        (resource != null && existing().uid == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(pointTxId) &&
+        isValidPointTransaction(incoming()) &&
+        incoming().pointTxId == pointTxId &&
+        incoming().createdAt == request.time &&
+        hasServerProof(incoming().uid);
+      allow update, delete: if false;
+    }
+
+    // 35. Task Submission Audit & AI/Admin Verifications
+    match /task_verifications/{submissionId} {
+      allow get: if isSignedIn() && isValidId(submissionId) && (
+        (resource != null && existing().uid == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(submissionId) &&
+        isValidTaskVerification(incoming()) &&
+        incoming().submissionId == submissionId &&
+        incoming().submittedAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(incoming().uid);
+      allow update: if isValidId(submissionId) &&
+        isValidTaskVerification(incoming()) &&
+        incoming().submissionId == existing().submissionId &&
+        incoming().uid == existing().uid &&
+        incoming().submittedAt == existing().submittedAt &&
+        incoming().updatedAt == request.time &&
+        (
+          hasServerProof(existing().uid) ||
+          (isVerifiedUser() && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 36. Customer Service Threads (Private Per-User Support Metadata, Server-Proof Write Only)
+    match /customer_service_threads/{userId} {
+      allow get: if isValidId(userId) && (
+        isCapabilityUid(userId) ||
+        (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) &&
+        isValidCustomerServiceThread(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(userId);
+      allow update: if isValidId(userId) &&
+        isValidCustomerServiceThread(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        hasServerProof(userId);
+      allow delete: if false;
+    }
+
+    // 37. Customer Service Messages (Immutable Per-User Support Conversation History)
+    match /customer_service_messages/{msgId} {
+      allow get: if isSignedIn() && isValidId(msgId) && (
+        (resource != null && existing().uid == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(msgId) &&
+        isValidCustomerServiceMessage(incoming()) &&
+        incoming().msgId == msgId &&
+        incoming().createdAt == request.time &&
+        hasServerProof(incoming().uid);
+      allow update, delete: if false;
+    }
+  }
+}

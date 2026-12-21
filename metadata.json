@@ -1,0 +1,6 @@
+{
+  "name": "VAULS — Complete Tasks, Earn Rewards!",
+  "description": "A modern, responsive earning web application where users complete tasks, watch verified ads, maintain daily streaks, invite friends, compete on leaderboards, and manage wallet withdrawals.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

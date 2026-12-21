@@ -1,0 +1,1056 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Private user account record containing PII and account status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-zA-Z0-9_]+$" },
+        "referralCode": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^[A-Z0-9]+$" },
+        "referredByUid": { "type": "string", "maxLength": 128 },
+        "referredByCode": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "suspended"], "maxLength": 20 },
+        "notificationsEnabled": { "type": "boolean" },
+        "faceVerifiedForWithdrawal": { "type": "boolean" },
+        "faceVerifiedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "username", "referralCode", "referredByUid", "referredByCode", "status", "notificationsEnabled", "createdAt", "updatedAt"]
+    },
+    "Profile": {
+      "title": "Profile",
+      "description": "Public non-PII user profile used for leaderboards and avatar display.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-zA-Z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 60000 },
+        "referralCode": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^[A-Z0-9]+$" },
+        "totalEligibleEarningsCents": { "type": "integer" },
+        "weeklyEarningsCents": { "type": "integer" },
+        "monthlyEarningsCents": { "type": "integer" },
+        "weekKey": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "monthKey": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "status": { "type": "string", "enum": ["active", "suspended"], "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "avatarUrl", "referralCode", "totalEligibleEarningsCents", "weeklyEarningsCents", "monthlyEarningsCents", "weekKey", "monthKey", "status", "createdAt", "updatedAt"]
+    },
+    "UsernameRegistry": {
+      "title": "UsernameRegistry",
+      "description": "Guarantees global uniqueness of lowercase usernames.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-zA-Z0-9_]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "ReferralCodeRegistry": {
+      "title": "ReferralCodeRegistry",
+      "description": "Maps unique referral codes to inviter UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^[A-Z0-9]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-zA-Z0-9_]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "code", "username", "createdAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "User financial state stored in integer PHP centavos with atomic proof references.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "availableBalanceCents": { "type": "integer" },
+        "totalEarningsCents": { "type": "integer" },
+        "pendingEarningsCents": { "type": "integer" },
+        "totalWithdrawnCents": { "type": "integer" },
+        "adEarningsCents": { "type": "integer" },
+        "referralEarningsCents": { "type": "integer" },
+        "dailyAdsWatched": { "type": "integer" },
+        "dailyAdsDateKey": { "type": "string", "minLength": 6, "maxLength": 16 },
+        "bonusAdSlots": { "type": "integer" },
+        "totalInvited": { "type": "integer" },
+        "successfulReferrals": { "type": "integer" },
+        "currentStreak": { "type": "integer" },
+        "lastDailyClaimDateKey": { "type": "string", "maxLength": 16 },
+        "lastAdRecordId": { "type": "string", "maxLength": 128 },
+        "lastCreditedReferralUid": { "type": "string", "maxLength": 128 },
+        "lastWithdrawalId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "availableBalanceCents", "totalEarningsCents", "pendingEarningsCents",
+        "totalWithdrawnCents", "adEarningsCents", "referralEarningsCents",
+        "dailyAdsWatched", "dailyAdsDateKey", "bonusAdSlots",
+        "totalInvited", "successfulReferrals", "currentStreak",
+        "lastDailyClaimDateKey", "lastAdRecordId", "lastCreditedReferralUid",
+        "lastWithdrawalId", "createdAt", "updatedAt"
+      ]
+    },
+    "AdAccount": {
+      "title": "AdAccount",
+      "description": "User Watch Ads token balance, Welcome Bonus claim state, and 1,000-slot progress.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "availableTokens": { "type": "integer" },
+        "totalTokensEarned": { "type": "integer" },
+        "totalTokensUsed": { "type": "integer" },
+        "freeTokensClaimed": { "type": "boolean" },
+        "completedSlotsCount": { "type": "integer" },
+        "totalSlots": { "type": "integer" },
+        "lastSessionId": { "type": "string", "maxLength": 128 },
+        "lastReferralTokenUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "availableTokens", "totalTokensEarned", "totalTokensUsed",
+        "freeTokensClaimed", "completedSlotsCount", "totalSlots",
+        "lastSessionId", "lastReferralTokenUid", "createdAt", "updatedAt"
+      ]
+    },
+    "FreeTokenClaim": {
+      "title": "FreeTokenClaim",
+      "description": "Immutable one-time record proving a verified user claimed their 5 FREE Watch Ads tokens.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokensGranted": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "tokensGranted", "createdAt"]
+    },
+    "AdSession": {
+      "title": "AdSession",
+      "description": "Tracked Watch Ad slot session storing the single randomly selected advertisement URL and verification status.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slotNumber": { "type": "integer" },
+        "selectedAdUrl": {
+          "type": "string",
+          "enum": [
+            "https://auctionr.org/4/184a87240deeb0cc24a4773e2003cd31",
+            "https://auctionr.org/4/89e3b301efea8bef1edf8efec9a2710f"
+          ],
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["started", "opened", "awaiting_postback", "completed"],
+          "maxLength": 32
+        },
+        "postbackVerified": { "type": "boolean" },
+        "rewardCents": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sessionId", "uid", "slotNumber", "selectedAdUrl",
+        "status", "postbackVerified", "rewardCents", "createdAt", "updatedAt"
+      ]
+    },
+    "AdSlotCompletion": {
+      "title": "AdSlotCompletion",
+      "description": "Immutable per-slot completion record keyed by uid_slot_slotNumber (1..1000) preventing duplicate slot rewards.",
+      "type": "object",
+      "properties": {
+        "slotDocId": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slotNumber": { "type": "integer" },
+        "sessionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "selectedAdUrl": {
+          "type": "string",
+          "enum": [
+            "https://auctionr.org/4/184a87240deeb0cc24a4773e2003cd31",
+            "https://auctionr.org/4/89e3b301efea8bef1edf8efec9a2710f"
+          ],
+          "maxLength": 200
+        },
+        "rewardCents": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slotDocId", "uid", "slotNumber", "sessionId", "selectedAdUrl", "rewardCents", "createdAt"]
+    },
+    "AdVerification": {
+      "title": "AdVerification",
+      "description": "Server-only non-readable cryptographic verification receipt proving an S2S postback occurred before crediting cash.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slotNumber": { "type": "integer" },
+        "rewardCents": { "type": "integer" },
+        "secretToken": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "uid", "slotNumber", "rewardCents", "secretToken", "createdAt"]
+    },
+    "InternalAdVerifier": {
+      "title": "InternalAdVerifier",
+      "description": "Non-readable server verification key synced by administrator to prevent client-side ad completion spoofing.",
+      "type": "object",
+      "properties": {
+        "secretToken": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["secretToken", "updatedAt"]
+    },
+    "PayoutProfile": {
+      "title": "PayoutProfile",
+      "description": "Private reusable personal information, residential address, and payout destination preferences owned by a verified user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullLegalName": { "type": "string", "maxLength": 120 },
+        "dateOfBirth": { "type": "string", "maxLength": 20 },
+        "countryOfResidence": { "type": "string", "maxLength": 80 },
+        "completeAddress": { "type": "string", "maxLength": 240 },
+        "houseNumber": { "type": "string", "maxLength": 60 },
+        "street": { "type": "string", "maxLength": 120 },
+        "barangayDistrict": { "type": "string", "maxLength": 120 },
+        "cityMunicipality": { "type": "string", "maxLength": 120 },
+        "provinceState": { "type": "string", "maxLength": 120 },
+        "postalCode": { "type": "string", "maxLength": 30 },
+        "phoneNumber": { "type": "string", "maxLength": 40 },
+        "gcashNumber": { "type": "string", "maxLength": 40 },
+        "paymayaNumber": { "type": "string", "maxLength": 40 },
+        "paypalEmail": { "type": "string", "maxLength": 254 },
+        "wiseEmail": { "type": "string", "maxLength": 254 },
+        "wiseCurrency": { "type": "string", "maxLength": 12 },
+        "wiseRecipientType": { "type": "string", "maxLength": 40 },
+        "wiseAccountReference": { "type": "string", "maxLength": 120 },
+        "payoneerEmail": { "type": "string", "maxLength": 254 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "bankAccountNumber": { "type": "string", "maxLength": 64 },
+        "bankAccountType": { "type": "string", "maxLength": 32 },
+        "bankCountry": { "type": "string", "maxLength": 80 },
+        "bankCurrency": { "type": "string", "maxLength": 12 },
+        "swiftBic": { "type": "string", "maxLength": 20 },
+        "iban": { "type": "string", "maxLength": 48 },
+        "routingNumber": { "type": "string", "maxLength": 32 },
+        "bankBranchName": { "type": "string", "maxLength": 120 },
+        "bankAddress": { "type": "string", "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "fullLegalName", "dateOfBirth", "countryOfResidence", "completeAddress",
+        "houseNumber", "street", "barangayDistrict", "cityMunicipality", "provinceState",
+        "postalCode", "phoneNumber", "paypalEmail", "wiseEmail", "wiseCurrency",
+        "wiseRecipientType", "wiseAccountReference", "payoneerEmail", "bankName",
+        "bankAccountNumber", "bankAccountType", "bankCountry", "bankCurrency",
+        "swiftBic", "iban", "routingNumber", "bankBranchName", "bankAddress", "updatedAt"
+      ]
+    },
+    "WithdrawalPayoutDetails": {
+      "title": "WithdrawalPayoutDetails",
+      "description": "Strict owner/admin-isolated sensitive payout credentials and residential address snapshot for a withdrawal request.",
+      "type": "object",
+      "properties": {
+        "withdrawalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "method": { "type": "string", "enum": ["GCash", "PayMaya"], "maxLength": 32 },
+        "maskedDestination": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "amountCents": { "type": "integer" },
+        "feeCents": { "type": "integer" },
+        "netAmountCents": { "type": "integer" },
+        "processingTimeLabel": { "type": "string", "maxLength": 120 },
+        "accountHolderName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "countryOfResidence": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phoneNumber": { "type": "string", "minLength": 6, "maxLength": 40 },
+        "payoutEmail": { "type": "string", "maxLength": 254 },
+        "wiseCurrency": { "type": "string", "maxLength": 12 },
+        "wiseRecipientType": { "type": "string", "maxLength": 40 },
+        "wiseAccountReference": { "type": "string", "maxLength": 120 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "bankAccountNumber": { "type": "string", "maxLength": 64 },
+        "bankAccountType": { "type": "string", "maxLength": 32 },
+        "bankCountry": { "type": "string", "maxLength": 80 },
+        "bankCurrency": { "type": "string", "maxLength": 12 },
+        "swiftBic": { "type": "string", "maxLength": 20 },
+        "iban": { "type": "string", "maxLength": 48 },
+        "routingNumber": { "type": "string", "maxLength": 32 },
+        "bankBranchName": { "type": "string", "maxLength": 120 },
+        "bankAddress": { "type": "string", "maxLength": 240 },
+        "residentialAddress": { "type": "string", "maxLength": 240 },
+        "city": { "type": "string", "maxLength": 120 },
+        "stateProvince": { "type": "string", "maxLength": 120 },
+        "postalCode": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "withdrawalId", "uid", "method", "maskedDestination", "amountCents",
+        "feeCents", "netAmountCents", "processingTimeLabel", "accountHolderName",
+        "countryOfResidence", "phoneNumber", "payoutEmail", "wiseCurrency",
+        "wiseRecipientType", "wiseAccountReference", "bankName", "bankAccountNumber",
+        "bankAccountType", "bankCountry", "bankCurrency", "swiftBic", "iban",
+        "routingNumber", "bankBranchName", "bankAddress", "residentialAddress",
+        "city", "stateProvince", "postalCode", "createdAt"
+      ]
+    },
+    "WithdrawalVerification": {
+      "title": "WithdrawalVerification",
+      "description": "Server-only non-readable cryptographic receipt confirming server-side validation of withdrawal fields, fees, and balance.",
+      "type": "object",
+      "properties": {
+        "withdrawalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "method": { "type": "string", "enum": ["GCash", "PayMaya"], "maxLength": 32 },
+        "amountCents": { "type": "integer" },
+        "feeCents": { "type": "integer" },
+        "netAmountCents": { "type": "integer" },
+        "maskedDestination": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "verifierKey": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "withdrawalId", "uid", "method", "amountCents", "feeCents",
+        "netAmountCents", "maskedDestination", "verifierKey", "createdAt"
+      ]
+    },
+    "WithdrawalSettings": {
+      "title": "WithdrawalSettings",
+      "description": "Administrator-configured withdrawal processing fees and estimated processing time labels.",
+      "type": "object",
+      "properties": {
+        "processingFeeCents": { "type": "integer" },
+        "estimatedProcessingTime": { "type": "string", "maxLength": 120 },
+        "gcashEnabled": { "type": "boolean" },
+        "paymayaEnabled": { "type": "boolean" },
+        "paypalEnabled": { "type": "boolean" },
+        "wiseEnabled": { "type": "boolean" },
+        "payoneerEnabled": { "type": "boolean" },
+        "bankTransferEnabled": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "processingFeeCents", "estimatedProcessingTime",
+        "paypalEnabled", "wiseEnabled", "payoneerEnabled", "bankTransferEnabled",
+        "updatedBy", "updatedAt"
+      ]
+    },
+    "SpinAccount": {
+      "title": "SpinAccount",
+      "description": "User Daily Spin eligibility state (1 spin per UTC day) and Telegram onboarding popup state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "welcomeSpinClaimed": { "type": "boolean" },
+        "lastDailySpinDateKey": { "type": "string", "maxLength": 16 },
+        "totalSpinsCount": { "type": "integer" },
+        "totalSpinCashCents": { "type": "integer" },
+        "totalSpinTokensEarned": { "type": "integer" },
+        "lastSpinId": { "type": "string", "maxLength": 128 },
+        "telegramPopupSeen": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "welcomeSpinClaimed", "lastDailySpinDateKey", "totalSpinsCount",
+        "totalSpinCashCents", "totalSpinTokensEarned", "lastSpinId",
+        "telegramPopupSeen", "createdAt", "updatedAt"
+      ]
+    },
+    "WheelSpinRecord": {
+      "title": "WheelSpinRecord",
+      "description": "Immutable Spin Wheel reward claim record across GRAND, MAJOR, MAX WIN, MEDIUM, and MINI categories.",
+      "type": "object",
+      "properties": {
+        "spinId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spinType": { "type": "string", "enum": ["welcome", "daily", "referral", "task", "low_reward"], "maxLength": 20 },
+        "segmentIndex": { "type": "integer" },
+        "segmentLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "rewardType": { "type": "string", "enum": ["cash", "tokens"], "maxLength": 16 },
+        "rewardCents": { "type": "integer" },
+        "rewardTokens": { "type": "integer" },
+        "dateKey": { "type": "string", "minLength": 6, "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "spinId", "uid", "spinType", "segmentIndex", "segmentLabel",
+        "rewardType", "rewardCents", "rewardTokens", "dateKey", "createdAt"
+      ]
+    },
+    "SpinVerification": {
+      "title": "SpinVerification",
+      "description": "Server-only non-readable pre-spin outcome receipt locked BEFORE Spin Wheel animation begins.",
+      "type": "object",
+      "properties": {
+        "spinId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spinType": { "type": "string", "enum": ["welcome", "daily", "referral", "task", "low_reward"], "maxLength": 20 },
+        "segmentIndex": { "type": "integer" },
+        "segmentLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "rewardType": { "type": "string", "enum": ["cash", "tokens"], "maxLength": 16 },
+        "rewardCents": { "type": "integer" },
+        "rewardTokens": { "type": "integer" },
+        "dateKey": { "type": "string", "minLength": 6, "maxLength": 16 },
+        "verifierKey": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "spinId", "uid", "spinType", "segmentIndex", "segmentLabel",
+        "rewardType", "rewardCents", "rewardTokens", "dateKey", "verifierKey", "createdAt"
+      ]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Immutable financial, spin, and points transaction ledger record.",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "watch_ad", "welcome_tokens", "welcome_spin", "daily_spin_cash", "daily_spin_tokens",
+            "referral_spin", "temu_task_spins", "cellphone_points", "free_cellphone_order",
+            "daily_bonus", "referral_bonus", "task_reward", "leaderboard_prize",
+            "withdrawal_hold", "withdrawal_paid", "withdrawal_refund",
+            "shop_redemption", "shop_refund"
+          ],
+          "maxLength": 32
+        },
+        "direction": { "type": "string", "enum": ["credit", "debit"], "maxLength": 12 },
+        "amountCents": { "type": "integer" },
+        "rewardSpins": { "type": "integer" },
+        "status": { "type": "string", "enum": ["completed", "pending", "rejected"], "maxLength": 20 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "referenceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txId", "uid", "type", "direction", "amountCents", "status", "title", "description", "referenceId", "createdAt"]
+    },
+    "WatchAdRecord": {
+      "title": "WatchAdRecord",
+      "description": "Verified advertisement completion record.",
+      "type": "object",
+      "properties": {
+        "recordId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adUnitPath": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "sessionNonce": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "rewardCents": { "type": "integer" },
+        "dateKey": { "type": "string", "minLength": 6, "maxLength": 16 },
+        "watchDurationSec": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recordId", "uid", "adUnitPath", "sessionNonce", "rewardCents", "dateKey", "watchDurationSec", "createdAt"]
+    },
+    "DailyBonusRecord": {
+      "title": "DailyBonusRecord",
+      "description": "Daily login streak reward record keyed by server UTC date (₱5, ₱5, 5 Spins, ₱10, ₱15, ₱50, ₱90).",
+      "type": "object",
+      "properties": {
+        "claimId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 6, "maxLength": 16 },
+        "claimYear": { "type": "integer" },
+        "claimMonth": { "type": "integer" },
+        "claimDay": { "type": "integer" },
+        "streakDay": { "type": "integer" },
+        "rewardCents": { "type": "integer" },
+        "rewardSpins": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["claimId", "uid", "dateKey", "claimYear", "claimMonth", "claimDay", "streakDay", "rewardCents", "createdAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Verified referral link signup record keyed by referredUid; grants 1 to 3 Watch Ads tokens and ₱1 to ₱2 PHP credits (100–200 centavos) plus ₱5 (500 centavos) at ₱50 earned and ₱79 (7900 centavos) at ₱500 earned.",
+      "type": "object",
+      "properties": {
+        "referredUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referredUsername": { "type": "string", "minLength": 3, "maxLength": 30 },
+        "inviterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviterCode": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "cashRewardCents": { "type": "integer" },
+        "bonusAdsGranted": { "type": "integer" },
+        "referredTotalEarningsCents": { "type": "integer" },
+        "milestone50Paid": { "type": "boolean" },
+        "milestone50PaidAt": { "type": "string", "maxLength": 40 },
+        "milestone500Paid": { "type": "boolean" },
+        "milestone500PaidAt": { "type": "string", "maxLength": 40 },
+        "milestoneRewardCents": { "type": "integer" },
+        "status": { "type": "string", "enum": ["verified", "flagged"], "maxLength": 20 },
+        "creditedToWallet": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referredUid", "referredUsername", "inviterUid", "inviterCode", "cashRewardCents", "bonusAdsGranted", "status", "creditedToWallet", "createdAt", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Earning task created and managed by administrators.",
+      "type": "object",
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 400 },
+        "instructions": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "category": { "type": "string", "enum": ["telegram", "facebook", "download", "video", "social", "website"], "maxLength": 24 },
+        "targetUrl": { "type": "string", "maxLength": 500 },
+        "rewardCents": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["taskId", "title", "description", "instructions", "category", "targetUrl", "rewardCents", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TaskSubmission": {
+      "title": "TaskSubmission",
+      "description": "User proof submission for a specific task.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskTitle": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 30 },
+        "rewardCents": { "type": "integer" },
+        "status": { "type": "string", "enum": ["in_progress", "pending", "approved", "rejected"], "maxLength": 24 },
+        "proofText": { "type": "string", "maxLength": 1000 },
+        "proofImageDataUrl": { "type": "string", "maxLength": 250000 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["submissionId", "taskId", "taskTitle", "uid", "username", "rewardCents", "status", "proofText", "proofImageDataUrl", "rejectionReason", "createdAt", "updatedAt"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "User payout request via GCash or PayMaya (Minimum Withdrawal: ₱500 PHP / 50,000 centavos).",
+      "type": "object",
+      "properties": {
+        "withdrawalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 30 },
+        "method": { "type": "string", "enum": ["GCash", "PayMaya", "Maya", "PayPal", "Wise", "Payoneer", "Bank Transfer"], "maxLength": 32 },
+        "accountName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "accountNumber": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "amountCents": { "type": "integer" },
+        "feeCents": { "type": "integer" },
+        "netAmountCents": { "type": "integer" },
+        "processingTimeLabel": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "processing", "approved", "rejected", "paid"], "maxLength": 20 },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["withdrawalId", "uid", "username", "method", "accountName", "accountNumber", "amountCents", "status", "adminNote", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification for earnings, wheel spins, referrals, cellphone points, tasks, withdrawals, and announcements.",
+      "type": "object",
+      "properties": {
+        "notifId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "watch_ad", "welcome_tokens", "welcome_spin", "daily_spin_cash", "daily_spin_tokens",
+            "referral_spin", "temu_task_spins", "cellphone_points", "free_cellphone_order",
+            "daily_bonus", "referral", "task_approved", "task_rejected", "leaderboard_prize",
+            "withdrawal_approved", "withdrawal_rejected", "shop_redemption", "shop_status", "announcement"
+          ],
+          "maxLength": 32
+        },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "isRead": { "type": "boolean" },
+        "amountCents": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notifId", "uid", "type", "title", "message", "isRead", "amountCents", "createdAt", "updatedAt"]
+    },
+    "AdminSettings": {
+      "title": "AdminSettings",
+      "description": "Global platform configuration managed exclusively by administrators.",
+      "type": "object",
+      "properties": {
+        "dailyAdLimit": { "type": "integer" },
+        "minAdRewardCents": { "type": "integer" },
+        "maxAdRewardCents": { "type": "integer" },
+        "minReferralRewardCents": { "type": "integer" },
+        "maxReferralRewardCents": { "type": "integer" },
+        "referralBonusAds": { "type": "integer" },
+        "minWithdrawalCents": { "type": "integer" },
+        "day1Cents": { "type": "integer" },
+        "day2Cents": { "type": "integer" },
+        "day3Cents": { "type": "integer" },
+        "day3Spins": { "type": "integer" },
+        "day4Cents": { "type": "integer" },
+        "day5Cents": { "type": "integer" },
+        "day6Cents": { "type": "integer" },
+        "day7Cents": { "type": "integer" },
+        "gamRewardedAdUnitPath": { "type": "string", "maxLength": 200 },
+        "adWatchSeconds": { "type": "integer" },
+        "announcementTitle": { "type": "string", "maxLength": 120 },
+        "announcementBody": { "type": "string", "maxLength": 500 },
+        "announcementActive": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dailyAdLimit", "minAdRewardCents", "maxAdRewardCents", "minReferralRewardCents", "maxReferralRewardCents", "referralBonusAds", "minWithdrawalCents", "day1Cents", "day2Cents", "day3Cents", "day4Cents", "day5Cents", "day6Cents", "day7Cents", "gamRewardedAdUnitPath", "adWatchSeconds", "announcementTitle", "announcementBody", "announcementActive", "updatedBy", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted administrator membership registry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "role": { "type": "string", "enum": ["admin"], "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "ServerWriteProof": {
+      "title": "ServerWriteProof",
+      "description": "Non-readable server-only atomic transaction proof verified via one-way SHA-256 hash and request.time.",
+      "type": "object",
+      "properties": {
+        "proofId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "verifierKey": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["proofId", "uid", "verifierKey", "updatedAt"]
+    },
+    "VaulsCredential": {
+      "title": "VaulsCredential",
+      "description": "Cloud-persisted scrypt password hash and account metadata keyed by HMAC-SHA256 credential capability ID.",
+      "type": "object",
+      "properties": {
+        "credId": { "type": "string", "minLength": 45, "maxLength": 45 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 30 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "referralCode": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "passwordHash": { "type": "string", "minLength": 64, "maxLength": 256 },
+        "passwordSalt": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["credId", "uid", "email", "username", "fullName", "referralCode", "passwordHash", "passwordSalt", "createdAt", "updatedAt"]
+    },
+    "VaulsUsernameLookup": {
+      "title": "VaulsUsernameLookup",
+      "description": "HMAC-keyed username-to-credential lookup enabling cross-device login by username without exposing PII.",
+      "type": "object",
+      "properties": {
+        "lookupId": { "type": "string", "minLength": 46, "maxLength": 46 },
+        "credId": { "type": "string", "minLength": 45, "maxLength": 45 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lookupId", "credId", "uid", "createdAt"]
+    },
+    "ServerVault": {
+      "title": "ServerVault",
+      "description": "HMAC-keyed per-user private cloud state and ledger index for instant cross-device hydration.",
+      "type": "object",
+      "properties": {
+        "vaultKey": { "type": "string", "minLength": 45, "maxLength": 45 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userJson": { "type": "string", "maxLength": 8000 },
+        "payoutProfileJson": { "type": "string", "maxLength": 16000 },
+        "ledgerJson": { "type": "string", "maxLength": 600000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vaultKey", "uid", "userJson", "payoutProfileJson", "ledgerJson", "updatedAt"]
+    },
+    "ShopProduct": {
+      "title": "ShopProduct",
+      "description": "Administrator-managed smartphone redemption catalog item with integer PHP centavo pricing and live stock.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sortOrder": { "type": "integer" },
+        "brand": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "seriesLabel": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "priceCents": { "type": "integer" },
+        "specs": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 350000 },
+        "stock": { "type": "integer" },
+        "enabled": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "productId", "sortOrder", "brand", "category", "name", "seriesLabel",
+        "priceCents", "specs", "imageUrl", "stock", "enabled", "updatedBy", "createdAt", "updatedAt"
+      ]
+    },
+    "ShopRedemption": {
+      "title": "ShopRedemption",
+      "description": "Server-verified smartphone redemption or ₱0 Free Cellphone Giveaway order with PH shipping tracking.",
+      "type": "object",
+      "properties": {
+        "redemptionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceNumber": { "type": "string", "minLength": 6, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "userEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "productId": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "productBrand": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "productImageUrl": { "type": "string", "minLength": 1, "maxLength": 350000 },
+        "amountCents": { "type": "integer" },
+        "recipientName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "shippingAddress": { "type": "string", "maxLength": 300 },
+        "orderType": { "type": "string", "enum": ["paid_shop", "free_cellphone"], "maxLength": 24 },
+        "barangay": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "maxLength": 120 },
+        "province": { "type": "string", "maxLength": 120 },
+        "zipCode": { "type": "string", "maxLength": 20 },
+        "shippingFeeCents": { "type": "integer" },
+        "estimatedDeliveryLabel": { "type": "string", "maxLength": 120 },
+        "pointsUsedBasis": { "type": "integer" },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "processing", "shipped", "in_transit", "delivered", "rejected", "cancelled"],
+          "maxLength": 20
+        },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "trackingNumber": { "type": "string", "maxLength": 100 },
+        "refunded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "redemptionId", "referenceNumber", "uid", "username", "userEmail",
+        "productId", "productName", "productBrand", "productImageUrl", "amountCents",
+        "recipientName", "contactPhone", "shippingAddress",
+        "status", "adminNote", "trackingNumber", "refunded", "createdAt", "updatedAt"
+      ]
+    },
+    "CampaignExpiration": {
+      "title": "CampaignExpiration",
+      "description": "Server-authoritative 24-hour exclusive campaign lock state ('redeem_coins' or 'free_cellphone') per user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activeCampaign": { "type": "string", "enum": ["none", "redeem_coins", "free_cellphone"], "maxLength": 24 },
+        "status": { "type": "string", "enum": ["none", "active", "expired", "completed"], "maxLength": 20 },
+        "startedAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "cycleNumber": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "activeCampaign", "status", "startedAtMs", "expiresAtMs", "cycleNumber", "createdAt", "updatedAt"]
+    },
+    "SpinBalance": {
+      "title": "SpinBalance",
+      "description": "Authoritative user Spin Wheel quota, 5 welcome spin sequence index, referral/task spin earnings, and ₱481 low-reward cutoff state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "availableSpins": { "type": "integer" },
+        "welcomeSpinsGranted": { "type": "integer" },
+        "welcomeSequenceIndex": { "type": "integer" },
+        "welcomeSpinsCompleted": { "type": "boolean" },
+        "referralSpinsEarned": { "type": "integer" },
+        "taskSpinsEarned": { "type": "integer" },
+        "totalSpinsUsed": { "type": "integer" },
+        "cumulativeWheelRewardCents": { "type": "integer" },
+        "lowRewardModeActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "availableSpins", "welcomeSpinsGranted", "welcomeSequenceIndex",
+        "welcomeSpinsCompleted", "referralSpinsEarned", "taskSpinsEarned",
+        "totalSpinsUsed", "cumulativeWheelRewardCents", "lowRewardModeActive",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CellphonePoints": {
+      "title": "CellphonePoints",
+      "description": "Per-user Free Cellphone Giveaway progress ledger stored in integer centipoints (10,000 = 100.00 points).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "selectedProductId": { "type": "string", "maxLength": 80 },
+        "requiredPointsBasis": { "type": "integer" },
+        "currentPointsBasis": { "type": "integer" },
+        "referralPointsEarnedBasis": { "type": "integer" },
+        "orderCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "selectedProductId", "requiredPointsBasis", "currentPointsBasis",
+        "referralPointsEarnedBasis", "orderCompleted", "createdAt", "updatedAt"
+      ]
+    },
+    "PointTransaction": {
+      "title": "PointTransaction",
+      "description": "Immutable Free Cellphone point credit/debit ledger record in integer centipoints.",
+      "type": "object",
+      "properties": {
+        "pointTxId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["milestone_bonus", "referral_boost", "redemption_spend"], "maxLength": 24 },
+        "pointsBasis": { "type": "integer" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "referenceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pointTxId", "uid", "type", "pointsBasis", "title", "description", "referenceId", "createdAt"]
+    },
+    "TaskVerification": {
+      "title": "TaskVerification",
+      "description": "Temu 4-step promotional task verification submission record for admin/automated review.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskId": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending_review", "approved", "rejected"], "maxLength": 20 },
+        "spinsAwarded": { "type": "integer" },
+        "verificationSummary": { "type": "string", "maxLength": 500 },
+        "submittedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "submissionId", "taskId", "uid", "username", "status",
+        "spinsAwarded", "verificationSummary", "submittedAt", "createdAt", "updatedAt"
+      ]
+    },
+    "CustomerServiceThread": {
+      "title": "CustomerServiceThread",
+      "description": "Per-user private Customer Service conversation metadata and admin escalation state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "lastMessagePreview": { "type": "string", "maxLength": 240 },
+        "lastMessageAtMs": { "type": "integer" },
+        "messageCount": { "type": "integer" },
+        "escalationRequested": { "type": "boolean" },
+        "lastTopicTag": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "username", "lastMessagePreview", "lastMessageAtMs",
+        "messageCount", "escalationRequested", "lastTopicTag", "createdAt", "updatedAt"
+      ]
+    },
+    "CustomerServiceMessage": {
+      "title": "CustomerServiceMessage",
+      "description": "Immutable Customer Service chat message isolated per user account.",
+      "type": "object",
+      "properties": {
+        "msgId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "agent"], "maxLength": 12 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "topicTag": { "type": "string", "maxLength": 40 },
+        "needsAdminReview": { "type": "boolean" },
+        "clientTimestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "msgId", "uid", "role", "content", "topicTag",
+        "needsAdminReview", "clientTimestampMs", "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user account records isolated for PII protection."
+    },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "Public non-PII user profiles for leaderboard rankings."
+    },
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameRegistry" },
+      "description": "Unique lowercase username reservation documents."
+    },
+    "/referral_codes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCodeRegistry" },
+      "description": "Unique referral code resolution documents."
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Financial wallets holding balances, streaks, and ad counters in integer cents."
+    },
+    "/ad_accounts/{userId}": {
+      "schema": { "$ref": "#/entities/AdAccount" },
+      "description": "User Watch Ads token balances, free token claim states, and 1,000-slot progress."
+    },
+    "/free_token_claims/{userId}": {
+      "schema": { "$ref": "#/entities/FreeTokenClaim" },
+      "description": "Immutable one-time 5 free Watch Ads token claim receipts keyed by user UID."
+    },
+    "/ad_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/AdSession" },
+      "description": "Tracked Watch Ad slot sessions recording selected ad URL and completion verification state."
+    },
+    "/ad_slot_completions/{slotDocId}": {
+      "schema": { "$ref": "#/entities/AdSlotCompletion" },
+      "description": "Immutable per-slot completion records keyed by uid_slot_slotNumber (1..1000)."
+    },
+    "/ad_verifications/{sessionId}": {
+      "schema": { "$ref": "#/entities/AdVerification" },
+      "description": "Server-only non-readable postback verification receipts."
+    },
+    "/internal_config/{configId}": {
+      "schema": { "$ref": "#/entities/InternalAdVerifier" },
+      "description": "Server-only non-readable verification configuration."
+    },
+    "/payout_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PayoutProfile" },
+      "description": "Private reusable personal information and address profiles owned by verified users."
+    },
+    "/withdrawal_payout_details/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalPayoutDetails" },
+      "description": "Strict owner/admin-only sensitive payout details isolated from general withdrawal status records."
+    },
+    "/withdrawal_verifications/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalVerification" },
+      "description": "Server-only non-readable withdrawal validation receipts."
+    },
+    "/withdrawal_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WithdrawalSettings" },
+      "description": "Administrator-configured withdrawal processing fees and processing time labels."
+    },
+    "/spin_accounts/{userId}": {
+      "schema": { "$ref": "#/entities/SpinAccount" },
+      "description": "User Wheel Spin eligibility state and Telegram onboarding popup dismissal state."
+    },
+    "/wheel_spins/{spinId}": {
+      "schema": { "$ref": "#/entities/WheelSpinRecord" },
+      "description": "Immutable Wheel Spin reward records."
+    },
+    "/spin_verifications/{spinId}": {
+      "schema": { "$ref": "#/entities/SpinVerification" },
+      "description": "Server-only non-readable pre-spin outcome verification receipts."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Append-only financial and token transaction ledger."
+    },
+    "/watch_ad_records/{recordId}": {
+      "schema": { "$ref": "#/entities/WatchAdRecord" },
+      "description": "Verified rewarded ad view records."
+    },
+    "/daily_bonus_records/{claimId}": {
+      "schema": { "$ref": "#/entities/DailyBonusRecord" },
+      "description": "Daily streak bonus claim records keyed by uid_dateKey."
+    },
+    "/referral_records/{referredUid}": {
+      "schema": { "$ref": "#/entities/ReferralRecord" },
+      "description": "Verified referral records keyed by referred user UID."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Available and archived earning tasks."
+    },
+    "/task_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/TaskSubmission" },
+      "description": "User task completion proofs and review statuses."
+    },
+    "/withdrawal_requests/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "GCash and PayMaya withdrawal requests (Minimum Withdrawal: ₱500 PHP)."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User in-app notifications."
+    },
+    "/admin_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AdminSettings" },
+      "description": "Global platform configuration."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Administrator registry."
+    },
+    "/server_write_proofs/{proofId}": {
+      "schema": { "$ref": "#/entities/ServerWriteProof" },
+      "description": "Non-readable server atomic commit proofs."
+    },
+    "/vauls_credentials/{credId}": {
+      "schema": { "$ref": "#/entities/VaulsCredential" },
+      "description": "HMAC-keyed scrypt password credentials for cross-device login."
+    },
+    "/vauls_username_lookup/{lookupId}": {
+      "schema": { "$ref": "#/entities/VaulsUsernameLookup" },
+      "description": "HMAC-keyed username-to-credential resolution map."
+    },
+    "/server_vaults/{vaultKey}": {
+      "schema": { "$ref": "#/entities/ServerVault" },
+      "description": "HMAC-keyed per-user private cloud state and ledger index."
+    },
+    "/shop_products/{productId}": {
+      "schema": { "$ref": "#/entities/ShopProduct" },
+      "description": "Administrator-managed smartphone catalog with editable prices, specs, images, and live stock."
+    },
+    "/shop_redemptions/{redemptionId}": {
+      "schema": { "$ref": "#/entities/ShopRedemption" },
+      "description": "Private owner/admin-only smartphone redemption & ₱0 Free Cellphone order records."
+    },
+    "/campaign_expirations/{userId}": {
+      "schema": { "$ref": "#/entities/CampaignExpiration" },
+      "description": "Server-authoritative 24-hour exclusive campaign lock state per user."
+    },
+    "/spin_balances/{userId}": {
+      "schema": { "$ref": "#/entities/SpinBalance" },
+      "description": "Server-authoritative Spin Wheel balances, welcome sequence counter, and ₱481 low-reward state."
+    },
+    "/cellphone_points/{userId}": {
+      "schema": { "$ref": "#/entities/CellphonePoints" },
+      "description": "Per-user Free Cellphone Giveaway points progress."
+    },
+    "/point_transactions/{pointTxId}": {
+      "schema": { "$ref": "#/entities/PointTransaction" },
+      "description": "Immutable Free Cellphone Giveaway point transactions."
+    },
+    "/task_verifications/{submissionId}": {
+      "schema": { "$ref": "#/entities/TaskVerification" },
+      "description": "Temu promotional task verification submissions awaiting or recording review."
+    },
+    "/customer_service_threads/{userId}": {
+      "schema": { "$ref": "#/entities/CustomerServiceThread" },
+      "description": "Per-user private Customer Service conversation metadata and escalation tracking."
+    },
+    "/customer_service_messages/{msgId}": {
+      "schema": { "$ref": "#/entities/CustomerServiceMessage" },
+      "description": "Immutable per-user Customer Service support messages."
+    }
+  }
+}

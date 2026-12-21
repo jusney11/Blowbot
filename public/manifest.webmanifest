@@ -1,0 +1,38 @@
+{
+  "id": "/",
+  "name": "GrindBotPHP",
+  "short_name": "GrindBotPHP",
+  "description": "Earn Philippine Peso (PHP) rewards with GrindBotPHP by completing tasks, claiming daily streak bonuses, spinning the wheel, redeeming smartphones, and withdrawing via GCash or PayMaya.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#062780",
+  "background_color": "#03185E",
+  "categories": ["finance", "lifestyle", "utilities"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
